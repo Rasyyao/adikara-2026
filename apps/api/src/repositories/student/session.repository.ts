@@ -14,11 +14,11 @@ export function createStudentSessionRepository(prisma: PrismaClient): StudentSes
     },
 
     async addParticipant(sessionId, studentId, joinedAt) {
-      // upsert, so two tabs joining at the same moment still make one row
-      const row = await prisma.sessionParticipant.upsert({
+      // ON CONFLICT DO NOTHING, so two tabs joining at the same moment still make one row (an upsert with `include` reads
+      // first and then inserts, which fails on the unique key when both read before either wrote)
+      await prisma.sessionParticipant.createMany({ data: [{ sessionId, studentId, joinedAt }], skipDuplicates: true });
+      const row = await prisma.sessionParticipant.findUniqueOrThrow({
         where: { sessionId_studentId: { sessionId, studentId } },
-        update: {},
-        create: { sessionId, studentId, joinedAt },
         include: withStudent,
       });
       return toParticipant(row);

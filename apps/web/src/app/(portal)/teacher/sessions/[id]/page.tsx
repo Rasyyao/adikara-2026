@@ -1,5 +1,7 @@
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { AiFeedback } from "@/components/dashboard/insights/ai-feedback";
+import { HardestQuestions, WeakTopics, dateTime } from "@/components/dashboard/insights/insight-panels";
 import { BackLink } from "@/components/session/back-link";
 import { AttendanceReport, ProblemResultsReport } from "@/components/session/attendance-report";
 import { StatusChip } from "@/components/session/status-chip";
@@ -8,7 +10,7 @@ import type { BoardMaterialInfo } from "@/components/session/board/material-pane
 import { TeacherLiveSession } from "@/components/session/teacher-live-session";
 import { CenteredLoader } from "@/components/ui/loaders";
 import { ApiError } from "@/lib/api/errors";
-import { classesApi, teacherChatsApi, teacherSessionProblemsApi, teacherSessionsApi } from "@/lib/api/endpoints";
+import { classesApi, insightsApi, teacherChatsApi, teacherSessionProblemsApi, teacherSessionsApi } from "@/lib/api/endpoints";
 import type { ProblemResults } from "@/lib/api/types";
 import { requireViewer } from "@/lib/auth/dal";
 import { isUuid } from "@/lib/validation/auth";
@@ -53,10 +55,11 @@ async function SessionContent({ params }: { params: Promise<{ id: string }> }) {
   const className = classes.items.find((c) => c.id === detail.session.class_id)?.name ?? "Kelas";
 
   if (detail.session.status === "ENDED") {
-    const [attendance, saved, sessionProblems] = await Promise.all([
+    const [attendance, saved, sessionProblems, insights] = await Promise.all([
       teacherSessionsApi.attendance(token, id),
       teacherSessionsApi.board(token, id).catch(() => ({ board: null, updated_at: null })),
       teacherSessionProblemsApi.list(token, id).catch(() => ({ items: [] })),
+      insightsApi.forSession(token, id).catch(() => null),
     ]);
     const problemResults = (
       await Promise.all(sessionProblems.items.map((item) => teacherSessionProblemsApi.results(token, id, item.id).catch(() => null)))
@@ -65,13 +68,34 @@ async function SessionContent({ params }: { params: Promise<{ id: string }> }) {
       <div className="flex flex-col gap-6">
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <BackLink />
+            <BackLink href="/teacher/history" label="Kembali ke riwayat sesi" />
             <h1 className="mt-2 text-h1 font-semibold">{className}</h1>
-            <p className="mt-1 text-body text-muted">Laporan kehadiran dan hasil Soal Blok sesi ini.</p>
+            <p className="mt-1 text-body text-muted">Laporan kehadiran, hasil kuis, dan analisis AI untuk sesi ini.</p>
+            {insights && (
+              <p className="mt-1 text-small text-muted">
+                {dateTime(insights.session.date)}
+                {insights.session.material_title ? ` · ${insights.session.material_title}` : ""}
+              </p>
+            )}
           </div>
           <StatusChip status="ENDED" />
         </header>
         <AttendanceReport attendance={attendance} />
+        {insights ? (
+          <>
+            <AiFeedback key={id} sessionId={id} initial={insights.report} hasResults={insights.totals.submissions > 0} />
+            {insights.totals.submissions > 0 && (
+              <>
+                <HardestQuestions items={insights.hardest_questions} />
+                <WeakTopics items={insights.topics} />
+              </>
+            )}
+          </>
+        ) : (
+          <div className="rounded-xl border border-border bg-surface p-6 text-center text-small text-muted">
+            Analisis sesi belum bisa dimuat. Muat ulang halaman untuk mencoba lagi.
+          </div>
+        )}
         <ProblemResultsReport results={problemResults} />
         {saved.board && saved.board.elements.length > 0 && (
           <section className="flex flex-col gap-3">

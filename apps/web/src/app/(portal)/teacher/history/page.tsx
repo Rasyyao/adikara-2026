@@ -42,7 +42,10 @@ async function HistoryContent() {
 export default function TeacherHistoryPage() {
   return (
     <div className="flex flex-col gap-8">
-      <PageHeader title="Riwayat sesi" description="Semua sesi yang pernah dibuka beserta laporan kehadirannya." />
+      <PageHeader
+        title="Riwayat sesi"
+        description="Semua sesi yang pernah dibuka. Buka salah satu sesi yang sudah selesai untuk melihat kehadiran, hasil kuis, dan analisis AI-nya."
+      />
       <Suspense fallback={<CenteredLoader label="Memuat riwayat sesi…" />}>
         <HistoryContent />
       </Suspense>

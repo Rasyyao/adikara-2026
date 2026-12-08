@@ -33,7 +33,8 @@ import type {
   StudentQuiz,
   TeacherInsights,
   ClassInsights,
-  ClassReport,
+  SessionInsights,
+  SessionReport,
   SendMessageResult,
   SessionDetail,
   SessionView,
@@ -68,9 +69,10 @@ export const classesApi = {
 export const insightsApi = {
   overview: (token: string) => apiFetch<TeacherInsights>("/insights", { token }),
   forClass: (token: string, classId: string) => apiFetch<ClassInsights>(`/insights/classes/${classId}`, { token }),
-  requestFeedback: (token: string, classId: string) =>
-    apiFetch<{ report: ClassReport }>(`/insights/classes/${classId}/feedback`, { method: "POST", token, body: {} }),
-  feedback: (token: string, classId: string) => apiFetch<{ report: ClassReport | null }>(`/insights/classes/${classId}/feedback`, { token }),
+  forSession: (token: string, sessionId: string) => apiFetch<SessionInsights>(`/insights/sessions/${sessionId}`, { token }),
+  requestFeedback: (token: string, sessionId: string) =>
+    apiFetch<{ report: SessionReport }>(`/insights/sessions/${sessionId}/feedback`, { method: "POST", token, body: {} }),
+  feedback: (token: string, sessionId: string) => apiFetch<{ report: SessionReport | null }>(`/insights/sessions/${sessionId}/feedback`, { token }),
 };
 
 export const problemsApi = {

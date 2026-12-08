@@ -1,7 +1,8 @@
 import { AppError } from "../../http/errors.js";
 import type { AuthContext } from "../../types/auth.types.js";
 import type { AttemptRecord, QuizQuestion } from "../../types/shared/quiz.types.js";
-import type { ClassReportRecord, InsightQuiz, InsightSession, TeacherInsightsRepository, TeachingActivity } from "../../types/teacher/insights.types.js";
+import type { InsightQuiz, InsightSession, SessionReportRecord, TeacherInsightsRepository, TeachingActivity } from "../../types/teacher/insights.types.js";
+import { sessionNotFound } from "../shared/session-views.js";
 
 // The teacher's dashboard: how much of each class takes part, how the quizzes went, which questions and which parts of the
 // material the class gets wrong most, and which students need help (with the questions they missed). Everything is
@@ -162,7 +163,7 @@ export interface ReportView {
   feedback: ReportFeedback | null;
 }
 
-/** One class: the dashboard numbers for its sessions alone, plus who attended which session and the latest AI feedback. */
+/** One class: the dashboard numbers for its sessions alone, plus who attended which session. */
 export interface ClassInsights extends InsightsOverview {
   class: { id: string; name: string; student_count: number };
   attendance: {
@@ -171,15 +172,24 @@ export interface ClassInsights extends InsightsOverview {
     /** Everyone on the roster, lowest attendance first; `present` lines up with `sessions`. */
     students: { student_id: string; name: string; username: string | null; present: boolean[]; attended: number; rate: number | null }[];
   };
+}
+
+/** One session: the dashboard numbers for that session alone, who was absent, and the latest AI feedback. */
+export interface SessionInsights extends InsightsOverview {
+  class: { id: string; name: string; student_count: number };
+  session: { id: string; date: string; material_title: string | null; status: InsightSession["status"] };
+  /** Roster students not among the session's participants, by name. */
+  absent: { student_id: string; name: string }[];
   report: ReportView | null;
 }
 
 export interface TeacherInsightsService {
   overview(auth: AuthContext): Promise<InsightsOverview>;
   classView(auth: AuthContext, classId: string): Promise<ClassInsights>;
-  /** Queues AI feedback on the class's current results; a request still being written is returned instead of a new one. */
-  requestFeedback(auth: AuthContext, classId: string): Promise<{ report: ReportView }>;
-  feedback(auth: AuthContext, classId: string): Promise<{ report: ReportView | null }>;
+  sessionView(auth: AuthContext, sessionId: string): Promise<SessionInsights>;
+  /** Queues AI feedback on a finished session's results; a request still being written is returned instead of a new one. */
+  requestFeedback(auth: AuthContext, sessionId: string): Promise<{ report: ReportView }>;
+  feedback(auth: AuthContext, sessionId: string): Promise<{ report: ReportView | null }>;
 }
 
 const ATTENDANCE_LIMIT = 15;
@@ -217,7 +227,7 @@ export function toFeedback(raw: unknown): ReportFeedback | null {
   };
 }
 
-const reportView = (r: ClassReportRecord): ReportView => ({
+const reportView = (r: SessionReportRecord): ReportView => ({
   id: r.id,
   status: r.status,
   created_at: r.createdAt.toISOString(),
@@ -226,20 +236,17 @@ const reportView = (r: ClassReportRecord): ReportView => ({
   feedback: r.status === "done" ? toFeedback(r.feedback) : null,
 });
 
-/** What the AI reads: the class's results, small enough for a prompt and without anything it does not need. */
-function reportInput(view: ClassInsights) {
+/** What the AI reads: the session's results, small enough for a prompt and without anything it does not need. */
+function reportInput(view: SessionInsights) {
   const students_needing_help = view.students
     .filter((s) => s.correct_rate !== null && s.correct_rate < 0.6)
     .slice(0, 10)
-    .map((s) => ({ name: s.name, correct_rate: s.correct_rate, sessions_joined: s.sessions_joined, class_sessions: s.class_sessions, weakest_topic: s.weakest_topic }));
-  const low_attendance = view.attendance.students
-    .filter((s) => s.rate !== null && s.rate < 0.75)
-    .slice(0, 10)
-    .map((s) => ({ name: s.name, attended: s.attended, of: view.attendance.sessions.length }));
+    .map((s) => ({ name: s.name, correct_rate: s.correct_rate, weakest_topic: s.weakest_topic }));
+  const absent = view.absent.slice(0, 10).map((s) => ({ name: s.name }));
   return {
     class_name: view.class.name,
     student_count: view.class.student_count,
-    sessions: view.totals.sessions,
+    session: { date: view.session.date, material: view.session.material_title },
     submissions: view.totals.submissions,
     students_submitted: view.students.filter((s) => s.quizzes_taken > 0).length,
     participation_rate: view.totals.participation_rate,
@@ -268,8 +275,8 @@ function reportInput(view: ClassInsights) {
       struggling_students: t.struggling_students,
     })),
     students_needing_help,
-    low_attendance,
-    allowed_names: [...new Set([...students_needing_help, ...low_attendance].map((s) => s.name))],
+    absent,
+    allowed_names: [...new Set([...students_needing_help, ...absent].map((s) => s.name))],
   };
 }
 
@@ -508,9 +515,17 @@ export function createTeacherInsightsService(repository: TeacherInsightsReposito
     return cls;
   };
 
+  /** The session, if this teacher owns it (an admin sees every session). */
+  const ownSession = async (auth: AuthContext, sessionId: string) => {
+    teacherOnly(auth);
+    const session = await repository.findSession(sessionId);
+    if (!session || (auth.role === "TEACHER" && session.teacherId !== auth.userId)) throw sessionNotFound();
+    return session;
+  };
+
   const classView = async (auth: AuthContext, classId: string): Promise<ClassInsights> => {
     const cls = await ownClass(auth, classId);
-    const [activity, roster, latest] = await Promise.all([repository.loadActivity(null, SESSION_WINDOW, classId), repository.listRoster(classId), repository.latestReport(classId)]);
+    const [activity, roster] = await Promise.all([repository.loadActivity(null, SESSION_WINDOW, { classId }), repository.listRoster(classId)]);
     const summary = summarize(activity, now());
     const started = activity.sessions.filter((s) => s.startedAt !== null || s.status !== "LOBBY");
     const columns = started.slice(0, ATTENDANCE_LIMIT).reverse();
@@ -547,8 +562,40 @@ export function createTeacherInsightsService(repository: TeacherInsightsReposito
       students: [...summary.students, ...absent],
       class: { id: cls.id, name: cls.name, student_count: roster.length },
       attendance,
+    };
+  };
+
+  const loadSessionView = async (session: { id: string; classId: string; status: InsightSession["status"] }): Promise<SessionInsights> => {
+    const [activity, roster, latest] = await Promise.all([
+      repository.loadActivity(null, 1, { classId: session.classId, sessionId: session.id }),
+      repository.listRoster(session.classId),
+      repository.latestReport(session.id),
+    ]);
+    const summary = summarize(activity, now());
+    const cls = activity.classes[0];
+    const row = activity.sessions.find((s) => s.id === session.id) ?? activity.sessions[0];
+    const joined = new Set(row?.participants.map((p) => p.studentId) ?? []);
+    const absent = roster
+      .filter((st) => !joined.has(st.id))
+      .map((st) => ({ student_id: st.id, name: st.name ?? st.username ?? "Siswa" }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    return {
+      ...summary,
+      class: { id: cls?.id ?? session.classId, name: cls?.name ?? "Kelas", student_count: roster.length },
+      session: {
+        id: session.id,
+        date: (row ? (row.startedAt ?? row.createdAt) : now()).toISOString(),
+        material_title: row?.materialTitle ?? null,
+        status: row?.status ?? session.status,
+      },
+      absent,
       report: latest ? reportView(latest) : null,
     };
+  };
+
+  const sessionView = async (auth: AuthContext, sessionId: string): Promise<SessionInsights> => {
+    const session = await ownSession(auth, sessionId);
+    return loadSessionView(session);
   };
 
   return {
@@ -557,17 +604,20 @@ export function createTeacherInsightsService(repository: TeacherInsightsReposito
       return summarize(await repository.loadActivity(auth.role === "ADMIN" ? null : auth.userId, SESSION_WINDOW), now());
     },
     classView,
-    async requestFeedback(auth, classId) {
-      const view = await classView(auth, classId);
+    sessionView,
+    async requestFeedback(auth, sessionId) {
+      const session = await ownSession(auth, sessionId);
+      if (session.status !== "ENDED") throw new AppError(409, "session_not_ended", "The session has not ended yet");
+      const view = await loadSessionView(session);
       const latest = view.report;
       if (latest?.status === "pending" && now().getTime() - new Date(latest.created_at).getTime() < PENDING_FOR_MS) return { report: latest };
-      if (view.totals.submissions === 0) throw new AppError(409, "no_results", "This class has no handed-in quizzes to analyse yet");
-      const created = await repository.createReport({ classId, teacherId: auth.userId, input: reportInput(view) });
+      if (view.totals.submissions === 0) throw new AppError(409, "no_results", "This session has no handed-in quizzes to analyse");
+      const created = await repository.createReport({ sessionId: session.id, classId: session.classId, teacherId: auth.userId, input: reportInput(view) });
       return { report: reportView(created) };
     },
-    async feedback(auth, classId) {
-      await ownClass(auth, classId);
-      const latest = await repository.latestReport(classId);
+    async feedback(auth, sessionId) {
+      await ownSession(auth, sessionId);
+      const latest = await repository.latestReport(sessionId);
       return { report: latest ? reportView(latest) : null };
     },
   };

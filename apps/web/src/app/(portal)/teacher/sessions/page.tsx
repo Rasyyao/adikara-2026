@@ -1,7 +1,6 @@
 import { Activity, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
-import { AiFeedback } from "@/components/dashboard/insights/ai-feedback";
 import { AttendanceMatrix } from "@/components/dashboard/insights/attendance-matrix";
 import { EmptyNote, HardestQuestions, InsightCard, RecentQuizzes, WeakTopics, shortDate } from "@/components/dashboard/insights/insight-panels";
 import { ParticipationChart } from "@/components/dashboard/insights/participation-chart";
@@ -40,7 +39,7 @@ function ClassTabs({ classes, active }: { classes: ClassView[]; active: string }
   );
 }
 
-function ClassReport({ data }: { data: ClassInsights }) {
+function ClassRecap({ data }: { data: ClassInsights }) {
   const t = data.totals;
   const points = [...data.sessions]
     .filter((s) => s.participation_rate !== null && s.status !== "LOBBY")
@@ -67,8 +66,6 @@ function ClassReport({ data }: { data: ClassInsights }) {
           { label: "Rata-rata Nilai Kuis", value: percent(t.correct_rate), hint: `${t.quizzes} kuis · ${t.submissions} dikumpulkan`, icon: "quiz" },
         ]}
       />
-
-      <AiFeedback key={data.class.id} classId={data.class.id} initial={data.report} hasResults={t.submissions > 0} />
 
       <InsightCard
         title="Partisipasi per Sesi"
@@ -128,7 +125,7 @@ async function SessionsContent({ searchParams }: { searchParams: Promise<{ class
   return (
     <>
       <ClassTabs classes={classes} active={active.id} />
-      {data ? <ClassReport data={data} /> : <LoadError href={`/teacher/sessions?class=${active.id}`} />}
+      {data ? <ClassRecap data={data} /> : <LoadError href={`/teacher/sessions?class=${active.id}`} />}
     </>
   );
 }
@@ -138,7 +135,7 @@ export default function TeacherSessionsPage({ searchParams }: { searchParams: Pr
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Sesi"
-        description="Rekap per kelas: kehadiran tiap sesi, hasil kuis, soal yang paling banyak salah, dan analisis AI tentang di mana siswa paling kesulitan."
+        description="Rekap per kelas: kehadiran tiap sesi, hasil kuis, dan soal yang paling banyak salah. Analisis AI ada di detail tiap sesi pada Riwayat sesi."
       />
       <Suspense fallback={<InlineLoader label="Menghitung data kelas…" />}>
         <SessionsContent searchParams={searchParams} />

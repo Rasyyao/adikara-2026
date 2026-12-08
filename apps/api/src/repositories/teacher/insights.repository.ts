@@ -1,16 +1,33 @@
 import type { PrismaClient } from "../../generated/prisma/client.js";
-import type { ClassReportRecord, ReportStatus, TeacherInsightsRepository } from "../../types/teacher/insights.types.js";
+import type { ReportStatus, SessionReportRecord, TeacherInsightsRepository } from "../../types/teacher/insights.types.js";
+import { attemptInclude, toAttempt, toQuiz } from "../shared/quiz.repository.js";
 
-const toReport = (row: { id: string; classId: string; teacherId: string; status: string; input: unknown; feedback: unknown; error: string | null; createdAt: Date; finishedAt: Date | null }): ClassReportRecord => ({
+const toReport = (row: {
+  id: string;
+  classId: string;
+  sessionId: string | null;
+  teacherId: string;
+  status: string;
+  input: unknown;
+  feedback: unknown;
+  error: string | null;
+  createdAt: Date;
+  finishedAt: Date | null;
+}): SessionReportRecord => ({
   ...row,
   status: row.status as ReportStatus,
 });
-import { attemptInclude, toAttempt, toQuiz } from "../shared/quiz.repository.js";
 
 export function createTeacherInsightsRepository(prisma: PrismaClient): TeacherInsightsRepository {
   return {
-    async loadActivity(teacherId, sessionLimit, classId) {
-      const owner = { ...(teacherId ? { teacherId } : {}), ...(classId ? { classId } : {}) };
+    async loadActivity(teacherId, sessionLimit, scope) {
+      const classId = scope?.classId;
+      const sessionId = scope?.sessionId;
+      const sessionFilter = {
+        ...(teacherId ? { teacherId } : {}),
+        ...(classId ? { classId } : {}),
+        ...(sessionId ? { id: sessionId } : {}),
+      };
       const classFilter = { ...(teacherId ? { teacherId } : {}), ...(classId ? { id: classId } : { archivedAt: null }) };
       const [classes, sessions] = await Promise.all([
         prisma.classroom.findMany({
@@ -19,7 +36,7 @@ export function createTeacherInsightsRepository(prisma: PrismaClient): TeacherIn
           orderBy: { name: "asc" },
         }),
         prisma.classSession.findMany({
-          where: owner,
+          where: sessionFilter,
           orderBy: { createdAt: "desc" },
           take: sessionLimit,
           select: {
@@ -60,22 +77,25 @@ export function createTeacherInsightsRepository(prisma: PrismaClient): TeacherIn
     async findClass(classId) {
       return prisma.classroom.findUnique({ where: { id: classId }, select: { id: true, teacherId: true, name: true } });
     },
+    async findSession(sessionId) {
+      return prisma.classSession.findUnique({ where: { id: sessionId }, select: { id: true, classId: true, teacherId: true, status: true } });
+    },
     async listRoster(classId) {
       const rows = await prisma.student.findMany({ where: { classId }, select: { id: true, alias: true, username: true }, orderBy: [{ alias: "asc" }, { username: "asc" }] });
       return rows.map((r) => ({ id: r.id, name: r.alias, username: r.username }));
     },
-    async createReport({ classId, teacherId, input }) {
+    async createReport({ sessionId, classId, teacherId, input }) {
       const row = await prisma.$transaction(async (tx) => {
-        const created = await tx.classReport.create({ data: { classId, teacherId, input: input as object } });
-        await tx.job.create({ data: { type: "GENERATE_REPORT", payload: { reportId: created.id, classId } } });
+        const created = await tx.classReport.create({ data: { sessionId, classId, teacherId, input: input as object } });
+        await tx.job.create({ data: { type: "GENERATE_REPORT", payload: { reportId: created.id, classId, sessionId } } });
         return created;
       });
       // after the commit: a NOTIFY sent earlier would wake the worker before the rows are visible
       await prisma.$executeRaw`SELECT pg_notify('jobs', '')`;
       return toReport(row);
     },
-    async latestReport(classId) {
-      const row = await prisma.classReport.findFirst({ where: { classId }, orderBy: { createdAt: "desc" } });
+    async latestReport(sessionId) {
+      const row = await prisma.classReport.findFirst({ where: { sessionId }, orderBy: { createdAt: "desc" } });
       return row ? toReport(row) : null;
     },
   };

@@ -385,7 +385,7 @@ export interface PracticeQuestion {
   misconception: string;
 }
 
-/** AI feedback for the teacher about one class (written by the AI worker). */
+/** AI feedback for the teacher about one session (written by the AI worker). */
 export interface ReportFeedback {
   summary: string;
   data_note?: string;
@@ -396,7 +396,8 @@ export interface ReportFeedback {
   next_steps: string[];
 }
 
-export interface ClassReport {
+/** AI feedback report for one session. */
+export interface SessionReport {
   id: string;
   status: "pending" | "done" | "failed";
   created_at: string;
@@ -405,14 +406,21 @@ export interface ClassReport {
   feedback: ReportFeedback | null;
 }
 
-/** GET /insights/classes/:id: the dashboard numbers for one class, with attendance per session and the latest AI feedback. */
+/** GET /insights/classes/:id: the dashboard numbers for one class, with attendance per session. */
 export interface ClassInsights extends TeacherInsights {
   class: { id: string; name: string; student_count: number };
   attendance: {
     sessions: { id: string; date: string; material_title: string | null; status: SessionStatus }[];
     students: { student_id: string; name: string; username: string | null; present: boolean[]; attended: number; rate: number | null }[];
   };
-  report: ClassReport | null;
+}
+
+/** GET /insights/sessions/:id: the dashboard numbers for one session, who was absent, and the latest AI feedback. */
+export interface SessionInsights extends TeacherInsights {
+  class: { id: string; name: string; student_count: number };
+  session: { id: string; date: string; material_title: string | null; status: SessionStatus };
+  absent: { student_id: string; name: string }[];
+  report: SessionReport | null;
 }
 
 // ---- Problems (problem solving: one challenge, blocks and/or JavaScript) -------------------

@@ -121,22 +121,26 @@ model Classroom {
   @@map("classes")
 }
 
-/// AI feedback for a teacher about one class: `input` is the snapshot of the class's results the AI read (so the
-/// feedback stays explainable after new sessions), `feedback` what the AI worker wrote back.
+/// AI feedback for a teacher about one finished session: `input` is the snapshot of the session's results the AI read (so
+/// the feedback stays explainable), `feedback` what the AI worker wrote back.
 model ClassReport {
-  id         String    @id @default(uuid()) @db.Uuid
-  classId    String    @map("class_id") @db.Uuid
-  teacherId  String    @map("teacher_id") @db.Uuid
+  id         String        @id @default(uuid()) @db.Uuid
+  classId    String        @map("class_id") @db.Uuid
+  /// Null on old class-wide reports, which are no longer shown.
+  sessionId  String?       @map("session_id") @db.Uuid
+  teacherId  String        @map("teacher_id") @db.Uuid
   /// "pending" until the AI worker fills it, then "done" or "failed"
-  status     String    @default("pending")
+  status     String        @default("pending")
   input      Json
   feedback   Json?
   error      String?
-  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
-  finishedAt DateTime? @map("finished_at") @db.Timestamptz
-  classroom  Classroom @relation(fields: [classId], references: [id], onDelete: Cascade)
+  createdAt  DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  finishedAt DateTime?     @map("finished_at") @db.Timestamptz
+  classroom  Classroom     @relation(fields: [classId], references: [id], onDelete: Cascade)
+  session    ClassSession? @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 
   @@index([classId, createdAt])
+  @@index([sessionId, createdAt])
   @@map("class_reports")
 }
 
@@ -193,6 +197,7 @@ model ClassSession {
   board        SessionBoard?
   quizzes      SessionQuiz[]
   problems     SessionProblem[]
+  reports      ClassReport[]
 
   @@index([classId, status])
   @@index([teacherId])

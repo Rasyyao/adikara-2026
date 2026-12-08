@@ -68,7 +68,12 @@ function byName(a: { name: string | null; username: string | null }, b: { name: 
   return (a.name ?? a.username ?? "").localeCompare(b.name ?? b.username ?? "");
 }
 
-export function createTeacherSessionService(repository: TeacherSessionRepository, core: SessionCore, liveBoard?: LiveBoardService): TeacherSessionService {
+export function createTeacherSessionService(
+  repository: TeacherSessionRepository,
+  core: SessionCore,
+  liveBoard?: LiveBoardService,
+  onEnded?: (auth: AuthContext, sessionId: string) => Promise<void>,
+): TeacherSessionService {
   const { options, hub, sessions } = core;
 
   async function buildAttendance(session: SessionRecord): Promise<Attendance> {
@@ -218,6 +223,13 @@ export function createTeacherSessionService(repository: TeacherSessionRepository
       await liveBoard?.flush?.(session.id);
       const ended = await core.endNow(session);
       liveBoard?.forget?.(session.id);
+      if (onEnded) {
+        try {
+          await onEnded(auth, ended.id);
+        } catch (err) {
+          console.error("failed to queue feedback after ending a session", err);
+        }
+      }
       return { session: toSessionView(ended), attendance: await buildAttendance(ended) };
     },
 

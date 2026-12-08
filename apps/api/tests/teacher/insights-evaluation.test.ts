@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createTeacherInsightsService, toFeedback, wilsonLower } from "../../src/services/teacher/insights.service.js";
 import type { AuthContext } from "../../src/types/auth.types.js";
 import type { AttemptRecord, QuizQuestion } from "../../src/types/shared/quiz.types.js";
-import type { ClassReportRecord, InsightQuiz, RosterStudent, TeacherInsightsRepository, TeachingActivity } from "../../src/types/teacher/insights.types.js";
+import type { InsightQuiz, RosterStudent, SessionReportRecord, TeacherInsightsRepository, TeachingActivity } from "../../src/types/teacher/insights.types.js";
 
 const teacherAuth: AuthContext = { userId: "teacher-1", role: "TEACHER", kind: "teacher" };
 const now = new Date("2026-12-01T10:00:00.000Z");
@@ -60,20 +60,33 @@ function makeAttempts(quizId: string, questionId: number, wrongCount: number, to
 function makeRepo(activity: TeachingActivity, roster: RosterStudent[] = []): { repo: TeacherInsightsRepository; createdInputs: unknown[] } {
   const createdInputs: unknown[] = [];
   const repo: TeacherInsightsRepository = {
-    async loadActivity() {
-      return activity;
+    async loadActivity(_teacherId, _sessionLimit, scope) {
+      const sessions = activity.sessions.filter(
+        (s) => (!scope?.classId || s.classId === scope.classId) && (!scope?.sessionId || s.id === scope.sessionId),
+      );
+      const sessionIds = new Set(sessions.map((s) => s.id));
+      return {
+        classes: scope?.classId ? activity.classes.filter((c) => c.id === scope.classId) : activity.classes,
+        sessions,
+        quizzes: scope?.classId || scope?.sessionId ? activity.quizzes.filter((q) => sessionIds.has(q.quiz.sessionId)) : activity.quizzes,
+      };
     },
     async findClass(classId) {
       const cls = activity.classes.find((c) => c.id === classId);
       return cls ? { id: cls.id, teacherId: teacherAuth.userId, name: cls.name } : null;
     },
+    async findSession(sessionId) {
+      const session = activity.sessions.find((s) => s.id === sessionId);
+      return session ? { id: session.id, classId: session.classId, teacherId: teacherAuth.userId, status: session.status } : null;
+    },
     async listRoster() {
       return roster;
     },
-    async createReport({ classId, teacherId, input }) {
+    async createReport({ sessionId, classId, teacherId, input }) {
       createdInputs.push(input);
-      const record: ClassReportRecord = {
+      const record: SessionReportRecord = {
         id: "report-1",
+        sessionId,
         classId,
         teacherId,
         status: "pending",
@@ -293,10 +306,13 @@ describe("insights evaluation metrics", () => {
 
     const { repo, createdInputs } = makeRepo(activity, roster);
     const service = createTeacherInsightsService(repo, () => now);
-    await service.requestFeedback(teacherAuth, "class-1");
+    await service.requestFeedback(teacherAuth, "sess-1");
 
     expect(createdInputs).toHaveLength(1);
     const input = createdInputs[0] as Record<string, unknown>;
+    expect(input.session).toEqual({ date: now.toISOString(), material: "Materi X" });
+    expect(input.sessions).toBeUndefined();
+    expect(input.low_attendance).toBeUndefined();
     expect(input.submissions).toBe(1);
     expect(input.students_submitted).toBe(1);
     expect(input.hardest_questions).toEqual([
@@ -325,6 +341,8 @@ describe("insights evaluation metrics", () => {
         struggling_students: 1,
       },
     ]);
+    expect(input.students_needing_help).toEqual([{ name: "Budi", correct_rate: 0, weakest_topic: "Halaman 3" }]);
+    expect(input.absent).toEqual([{ name: "Andi" }, { name: "Siti" }]);
     expect(input.allowed_names).toEqual(["Budi", "Andi", "Siti"]);
   });
 });

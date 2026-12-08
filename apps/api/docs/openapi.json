@@ -3378,7 +3378,7 @@
           "Teacher · insights"
         ],
         "summary": "Insights for one class",
-        "description": "The same numbers as `/insights`, from this class's newest 30 sessions only, with every student on the roster in `students`. `attendance` lists the started sessions (oldest first) and, per student, `present` for each of them. `report` is the newest AI feedback: `status` `pending` (the AI is writing it; poll), `done` (with `feedback`: `summary`, `focus_topics`, `questions` with the likely misconception, `students` to help, `next_steps`) or `failed` (`error` says why).\n\n**For:** Teacher · **Access:** staff (teachers and admins)",
+        "description": "The same numbers as `/insights`, from this class's newest 30 sessions only, with every student on the roster in `students`. `attendance` lists the started sessions (oldest first) and, per student, `present` for each of them.\n\n**For:** Teacher · **Access:** staff (teachers and admins)",
         "operationId": "get_insights_classes_id",
         "parameters": [
           {
@@ -3496,14 +3496,138 @@
         "x-role": "teacher"
       }
     },
-    "/insights/classes/{id}/feedback": {
+    "/insights/sessions/{id}": {
+      "get": {
+        "tags": [
+          "Teacher · insights"
+        ],
+        "summary": "Insights for one session",
+        "description": "The same numbers as `/insights`, from this session alone, plus `class`, `session`, `absent` (roster students who did not join) and `report`. `report` is the newest AI feedback: `status` `pending` (the AI is writing it; poll), `done` (with `feedback`: `summary`, `focus_topics`, `questions` with the likely misconception, `students` to help, `next_steps`) or `failed` (`error` says why).\n\n**For:** Teacher · **Access:** staff (teachers and admins)",
+        "operationId": "get_insights_sessions_id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The session insights",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request body (field errors are in `error.details.fields`) or malformed JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "validation_error",
+                    "message": "Request validation failed",
+                    "details": {
+                      "fields": {
+                        "email": "must be a valid email address"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "unauthenticated",
+                    "message": "Authentication required"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Logged in, but the role is not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "forbidden",
+                    "message": "You do not have access to this resource"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such session, or it belongs to another teacher.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "session_not_found",
+                    "message": "Session not found"
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "internal_error",
+                    "message": "Internal server error"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "x-access": "staff",
+        "x-role": "teacher"
+      }
+    },
+    "/insights/sessions/{id}/feedback": {
       "post": {
         "tags": [
           "Teacher · insights"
         ],
-        "summary": "Ask the AI for feedback on a class",
-        "description": "Sends the class's current results (hardest questions, weak topics, students needing help, attendance) to the AI worker, which writes feedback for the teacher. While one is still `pending` it is returned instead of a new one. Poll `GET …/feedback`.\n\n**For:** Teacher · **Access:** staff (teachers and admins)",
-        "operationId": "post_insights_classes_id_feedback",
+        "summary": "Ask the AI for feedback on a finished session",
+        "description": "AI feedback is queued automatically when a teacher ends a session; call this to ask again (for example after a failure). Sends the session's results (hardest questions, weak topics, students needing help, absent students) to the AI worker, which writes feedback for the teacher. While one is still `pending` it is returned instead of a new one. Poll `GET …/feedback`.\n\n**For:** Teacher · **Access:** staff (teachers and admins)",
+        "operationId": "post_insights_sessions_id_feedback",
         "parameters": [
           {
             "name": "id",
@@ -3596,7 +3720,7 @@
             }
           },
           "404": {
-            "description": "No such class, or another teacher teaches it.",
+            "description": "No such session, or it belongs to another teacher.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3604,15 +3728,15 @@
                 },
                 "example": {
                   "error": {
-                    "code": "class_not_found",
-                    "message": "Class not found"
+                    "code": "session_not_found",
+                    "message": "Session not found"
                   }
                 }
               }
             }
           },
           "409": {
-            "description": "No quiz has been handed in in this class yet, so there is nothing to analyse.",
+            "description": "The session has not ended yet (`session_not_ended`), or no quiz was handed in in this session (`no_results`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -3621,7 +3745,7 @@
                 "example": {
                   "error": {
                     "code": "no_results",
-                    "message": "This class has no handed-in quizzes to analyse yet"
+                    "message": "This session has no handed-in quizzes to analyse"
                   }
                 }
               }
@@ -3651,9 +3775,9 @@
         "tags": [
           "Teacher · insights"
         ],
-        "summary": "The newest AI feedback on a class",
+        "summary": "The newest AI feedback on a session",
         "description": "`report` is the newest AI feedback: `status` `pending` (the AI is writing it; poll), `done` (with `feedback`: `summary`, `focus_topics`, `questions` with the likely misconception, `students` to help, `next_steps`) or `failed` (`error` says why). `report` is null when none was asked for yet.\n\n**For:** Teacher · **Access:** staff (teachers and admins)",
-        "operationId": "get_insights_classes_id_feedback",
+        "operationId": "get_insights_sessions_id_feedback",
         "parameters": [
           {
             "name": "id",
@@ -3734,7 +3858,7 @@
             }
           },
           "404": {
-            "description": "No such class, or another teacher teaches it.",
+            "description": "No such session, or it belongs to another teacher.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3742,8 +3866,8 @@
                 },
                 "example": {
                   "error": {
-                    "code": "class_not_found",
-                    "message": "Class not found"
+                    "code": "session_not_found",
+                    "message": "Session not found"
                   }
                 }
               }

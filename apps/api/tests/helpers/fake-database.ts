@@ -5,7 +5,7 @@ import type { Role } from "../../src/types/auth.types.js";
 import type { ClassRow } from "../../src/types/shared/class.types.js";
 import type { ParticipantRecord, SessionRecord } from "../../src/types/shared/session.types.js";
 import type { BoardRecord } from "../../src/types/teacher/session.types.js";
-import type { ClassReportRecord } from "../../src/types/teacher/insights.types.js";
+import type { SessionReportRecord } from "../../src/types/teacher/insights.types.js";
 import { createFakeProblemRepository } from "./fake-problem-repository.js";
 import { createFakeSessionProblemRepository } from "./fake-session-problem-repository.js";
 import { createFakeQuizRepository } from "./fake-quiz-repository.js";
@@ -87,8 +87,8 @@ export interface FakeDatabase {
   /** The queue: what the API would insert into `jobs`, in order. `notified` counts the NOTIFYs sent after a commit. */
   jobs: { type: "EXTRACT" | "CHAT_REPLY" | "GENERATE_REPORT"; payload: Record<string, string>; status: "QUEUED" | "RUNNING" | "DONE" | "FAILED" }[];
   queue: { notified: number };
-  /** AI feedback reports per class, newest last (a test plays the AI worker by editing them). */
-  reports: ClassReportRecord[];
+  /** AI feedback reports per session, newest last (a test plays the AI worker by editing them). */
+  reports: SessionReportRecord[];
   /** Block problems, with the generation jobs the API queued and the stored rows (a test plays the AI worker on them). */
   problems: ReturnType<typeof createFakeProblemRepository>;
 }
@@ -156,7 +156,7 @@ export async function createFakeDatabase(): Promise<FakeDatabase> {
   const chatMessages: ChatMessageRow[] = [];
   const materials: FakeDatabase["materials"] = new Map();
   const jobs: FakeDatabase["jobs"] = [];
-  const reports: ClassReportRecord[] = [];
+  const reports: SessionReportRecord[] = [];
   const queue = { notified: 0 };
   const problems = createFakeProblemRepository(chats, materials);
   const key = (sessionId: string, studentId: string) => `${sessionId}:${studentId}`;
@@ -459,9 +459,11 @@ export async function createFakeDatabase(): Promise<FakeDatabase> {
         },
       },
       insights: {
-        async loadActivity(teacherId, sessionLimit, classId) {
+        async loadActivity(teacherId, sessionLimit, scope) {
+          const classId = scope?.classId;
+          const sessionId = scope?.sessionId;
           const own = [...sessions.values()]
-            .filter((s) => (!teacherId || s.teacherId === teacherId) && (!classId || s.classId === classId))
+            .filter((s) => (!teacherId || s.teacherId === teacherId) && (!classId || s.classId === classId) && (!sessionId || s.id === sessionId))
             .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
             .slice(0, sessionLimit);
           const quizRows = (await Promise.all(own.map((s) => quizzes.listQuizzes(s.id)))).flat();
@@ -490,19 +492,23 @@ export async function createFakeDatabase(): Promise<FakeDatabase> {
           const c = classesById.get(classId);
           return c ? { id: c.id, teacherId: c.teacherId, name: c.name } : null;
         },
+        async findSession(sessionId) {
+          const s = sessions.get(sessionId);
+          return s ? { id: s.id, classId: s.classId, teacherId: s.teacherId, status: s.status } : null;
+        },
         async listRoster(classId) {
           return classStudents(classId)
             .map((st) => ({ id: st.id, name: st.name, username: st.username }))
             .sort((a, b) => (a.name ?? "").localeCompare(b.name ?? ""));
         },
-        async createReport({ classId, teacherId, input }) {
-          const report: ClassReportRecord = { id: randomUUID(), classId, teacherId, status: "pending", input, feedback: null, error: null, createdAt: new Date(), finishedAt: null };
+        async createReport({ sessionId, classId, teacherId, input }) {
+          const report: SessionReportRecord = { id: randomUUID(), sessionId, classId, teacherId, status: "pending", input, feedback: null, error: null, createdAt: new Date(), finishedAt: null };
           reports.push(report);
-          jobs.push({ type: "GENERATE_REPORT", payload: { reportId: report.id, classId }, status: "QUEUED" });
+          jobs.push({ type: "GENERATE_REPORT", payload: { reportId: report.id, classId, sessionId }, status: "QUEUED" });
           return { ...report };
         },
-        async latestReport(classId) {
-          const own = reports.filter((r) => r.classId === classId);
+        async latestReport(sessionId) {
+          const own = reports.filter((r) => r.sessionId === sessionId);
           return own.length ? { ...own[own.length - 1] } : null;
         },
       },

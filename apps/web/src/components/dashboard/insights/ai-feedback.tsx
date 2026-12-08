@@ -15,9 +15,9 @@ import {
   UserRound,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { getClassFeedbackAction, requestClassFeedbackAction } from "@/app/actions/insights";
+import { getSessionFeedbackAction, requestSessionFeedbackAction } from "@/app/actions/insights";
 import { Button } from "@/components/ui/button";
-import type { ClassReport, PracticeQuestion, ReportFeedback } from "@/lib/api/types";
+import type { PracticeQuestion, ReportFeedback, SessionReport } from "@/lib/api/types";
 import { LETTERS, optionLine, practiceAsText } from "./insight-format";
 import { InsightCard, dateTime } from "./insight-panels";
 
@@ -341,11 +341,12 @@ function Feedback({ feedback }: { feedback: ReportFeedback }) {
 }
 
 /**
- * The AI's reading of the class's results: where most students fail, the likely misconception behind it, and what to do
- * next. Asking queues a report; while it is pending the panel polls until the worker has written it.
+ * The AI's reading of a finished session's results: where most students fail, the likely misconception behind it, and
+ * what to do next. Analysis is queued automatically when the session ends; the button handles older sessions or asks
+ * again, polling until the worker has written the report.
  */
-export function AiFeedback({ classId, initial, hasResults }: { classId: string; initial: ClassReport | null; hasResults: boolean }) {
-  const [report, setReport] = useState<ClassReport | null>(initial);
+export function AiFeedback({ sessionId, initial, hasResults }: { sessionId: string; initial: SessionReport | null; hasResults: boolean }) {
+  const [report, setReport] = useState<SessionReport | null>(initial);
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pending = report?.status === "pending";
@@ -353,16 +354,16 @@ export function AiFeedback({ classId, initial, hasResults }: { classId: string; 
   useEffect(() => {
     if (!pending) return;
     const timer = setInterval(async () => {
-      const result = await getClassFeedbackAction(classId);
+      const result = await getSessionFeedbackAction(sessionId);
       if (result.ok && result.data && result.data.status !== "pending") setReport(result.data);
     }, POLL_MS);
     return () => clearInterval(timer);
-  }, [pending, classId]);
+  }, [pending, sessionId]);
 
   const ask = async () => {
     setAsking(true);
     setError(null);
-    const result = await requestClassFeedbackAction(classId);
+    const result = await requestSessionFeedbackAction(sessionId);
     setAsking(false);
     if (!result.ok) return setError(result.message);
     setReport(result.data);
@@ -380,8 +381,8 @@ export function AiFeedback({ classId, initial, hasResults }: { classId: string; 
       title="Analisis & Umpan Balik AI"
       hint={
         report?.status === "done" && report.finished_at
-          ? `Dibuat ${dateTime(report.finished_at)} dari hasil kuis dan kehadiran kelas saat itu.`
-          : "AI membaca hasil kuis, soal yang paling banyak salah, dan kehadiran, lalu menyarankan apa yang perlu diulang."
+          ? `Dibuat ${dateTime(report.finished_at)} dari hasil kuis dan kehadiran sesi ini.`
+          : "AI membaca hasil kuis, soal yang paling banyak salah, dan kehadiran di sesi ini, lalu menyarankan apa yang perlu diulang."
       }
       icon={<Brain size={18} strokeWidth={2} aria-hidden="true" />}
       action={action}
@@ -395,7 +396,7 @@ export function AiFeedback({ classId, initial, hasResults }: { classId: string; 
         {pending ? (
           <div className="flex items-center gap-3 px-5 py-8 sm:px-6">
             <span className="size-5 animate-spin rounded-full border-2 border-primary/30 border-t-primary" aria-hidden="true" />
-            <p className="text-small text-ink">AI sedang menganalisis hasil kelas… Biasanya kurang dari satu menit.</p>
+            <p className="text-small text-ink">AI sedang menganalisis hasil sesi… Biasanya kurang dari satu menit.</p>
           </div>
         ) : report?.status === "done" && report.feedback ? (
           <Feedback feedback={report.feedback} />
@@ -407,7 +408,7 @@ export function AiFeedback({ classId, initial, hasResults }: { classId: string; 
           <p className="px-5 py-8 text-center text-small text-muted sm:px-6">
             {hasResults
               ? "Belum ada analisis. Tekan “Buat analisis AI” untuk melihat di mana siswa paling banyak gagal dan apa yang sebaiknya dilakukan."
-              : "Analisis tersedia setelah ada kuis yang dikumpulkan siswa di kelas ini."}
+              : "Tidak ada kuis yang dikumpulkan di sesi ini, jadi tidak ada yang bisa dianalisis."}
           </p>
         )}
       </div>

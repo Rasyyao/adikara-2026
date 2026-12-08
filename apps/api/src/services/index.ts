@@ -1,3 +1,4 @@
+import { AppError } from "../http/errors.js";
 import type { Repositories } from "../repositories/index.js";
 import { createObjectStorage, type ObjectStorage } from "../lib/storage.js";
 import { createEventHub } from "../lib/event-hub.js";
@@ -48,6 +49,7 @@ export async function createServices(repositories: Repositories, tokens: TokenSe
 
   const adminStudents = createAdminStudentService(repositories.admin.students, repositories.admin.classes, options);
   const adminClasses = createAdminClassService(repositories.admin.classes, repositories.admin.teachers);
+  const teacherInsights = createTeacherInsightsService(repositories.teacher.insights, core.options.now);
 
   return {
     admin: {
@@ -57,14 +59,21 @@ export async function createServices(repositories: Repositories, tokens: TokenSe
     },
     teacher: {
       auth: createTeacherAuthService(repositories.teacher.auth, credentials),
-      sessions: createTeacherSessionService(repositories.teacher.sessions, core, liveBoard),
+      sessions: createTeacherSessionService(repositories.teacher.sessions, core, liveBoard, async (auth, sessionId) => {
+        try {
+          await teacherInsights.requestFeedback(auth, sessionId);
+        } catch (err) {
+          if (err instanceof AppError && err.code === "no_results") return;
+          throw err;
+        }
+      }),
       classes: createTeacherClassService(repositories.teacher.classes, {
         classes: adminClasses,
         students: adminStudents,
         studentRepository: repositories.admin.students,
       }),
       chats: createTeacherChatService(repositories.teacher.chats, options.storage ?? createObjectStorage(null)),
-      insights: createTeacherInsightsService(repositories.teacher.insights, core.options.now),
+      insights: teacherInsights,
       problems: createTeacherProblemService(repositories.teacher.problems),
     },
     student: {

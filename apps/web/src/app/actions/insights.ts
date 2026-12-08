@@ -2,22 +2,24 @@
 
 import { ApiError } from "@/lib/api/errors";
 import { insightsApi } from "@/lib/api/endpoints";
-import type { ClassReport } from "@/lib/api/types";
+import type { SessionReport } from "@/lib/api/types";
 import { requireActionToken } from "@/lib/auth/dal";
 import { isUuid } from "@/lib/validation/auth";
 import type { ActionResult } from "./sessions";
 
-// AI feedback on a class. Every action re-checks who calls it: Server Actions are public HTTP endpoints.
+// AI feedback on a finished session. Every action re-checks who calls it: Server Actions are public HTTP endpoints.
 
 function describe(error: unknown): string {
   if (error instanceof ApiError) {
     switch (error.code) {
       case "network_error":
         return "Tidak bisa terhubung ke server. Periksa koneksi, lalu coba lagi.";
-      case "class_not_found":
-        return "Kelas tidak ditemukan.";
+      case "session_not_found":
+        return "Sesi tidak ditemukan.";
       case "no_results":
-        return "Belum ada kuis yang dikumpulkan di kelas ini, jadi belum ada yang bisa dianalisis.";
+        return "Belum ada kuis yang dikumpulkan di sesi ini, jadi belum ada yang bisa dianalisis.";
+      case "session_not_ended":
+        return "Analisis baru bisa dibuat setelah sesi selesai.";
       case "unauthorized":
       case "forbidden":
         return "Sesi masuk telah berakhir. Muat ulang halaman.";
@@ -26,8 +28,8 @@ function describe(error: unknown): string {
   return "Terjadi kesalahan di server. Coba lagi sebentar lagi.";
 }
 
-async function call<T>(classId: string, run: (token: string) => Promise<T>): Promise<ActionResult<{ data: T }>> {
-  if (!isUuid(classId)) return { ok: false, message: "Kelas tidak ditemukan." };
+async function call<T>(sessionId: string, run: (token: string) => Promise<T>): Promise<ActionResult<{ data: T }>> {
+  if (!isUuid(sessionId)) return { ok: false, message: "Sesi tidak ditemukan." };
   try {
     const token = await requireActionToken("staff");
     return { ok: true, data: await run(token) };
@@ -36,11 +38,12 @@ async function call<T>(classId: string, run: (token: string) => Promise<T>): Pro
   }
 }
 
-/** Asks the AI to analyse the class's results; the report comes back pending. */
-export async function requestClassFeedbackAction(classId: string) {
-  return call<ClassReport>(classId, async (token) => (await insightsApi.requestFeedback(token, classId)).report);
+/** Asks the AI to analyse a finished session's results; the report comes back pending. */
+export async function requestSessionFeedbackAction(sessionId: string) {
+  return call<SessionReport>(sessionId, async (token) => (await insightsApi.requestFeedback(token, sessionId)).report);
 }
 
-export async function getClassFeedbackAction(classId: string) {
-  return call<ClassReport | null>(classId, async (token) => (await insightsApi.feedback(token, classId)).report);
+/** Fetches the newest AI feedback report for a session, or null when none exists yet. */
+export async function getSessionFeedbackAction(sessionId: string) {
+  return call<SessionReport | null>(sessionId, async (token) => (await insightsApi.feedback(token, sessionId)).report);
 }
