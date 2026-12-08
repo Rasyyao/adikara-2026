@@ -2,7 +2,6 @@
 
 import { ApiError } from "@/lib/api/errors";
 import { studentSessionProblemsApi, teacherSessionProblemsApi } from "@/lib/api/endpoints";
-import type { PuzzleNode } from "@/lib/api/types";
 import { requireActionToken } from "@/lib/auth/dal";
 import { isUuid } from "@/lib/validation/auth";
 import type { ActionResult } from "./sessions";
@@ -76,8 +75,8 @@ export async function playProblemAction(sessionId: string, id: string) {
   return call("student", [sessionId, id], (token) => studentSessionProblemsApi.play(token, sessionId, id));
 }
 
-export async function checkSessionBlocksAction(sessionId: string, id: string, answer: PuzzleNode[]) {
-  return call("student", [sessionId, id], (token) => studentSessionProblemsApi.check(token, sessionId, id, answer));
+export async function checkSessionBlocksAction(sessionId: string, id: string, workspace: unknown) {
+  return call("student", [sessionId, id], (token) => studentSessionProblemsApi.check(token, sessionId, id, workspace));
 }
 
 export async function reportSessionCodeAction(sessionId: string, id: string, body: { code: string; passed: number; total: number }) {

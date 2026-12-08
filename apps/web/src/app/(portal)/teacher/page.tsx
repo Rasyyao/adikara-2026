@@ -115,12 +115,11 @@ async function Insights() {
         <ClassOverview items={data.classes} />
       </div>
 
+      <HardestQuestions items={data.hardest_questions} />
+
       <div className="grid items-start gap-6 xl:grid-cols-2">
-        <HardestQuestions items={data.hardest_questions} />
-        <div className="flex flex-col gap-6">
-          <WeakTopics items={data.topics} />
-          <RecentQuizzes items={data.quizzes} />
-        </div>
+        <WeakTopics items={data.topics} />
+        <RecentQuizzes items={data.quizzes} />
       </div>
 
       <StudentsPanel students={data.students} />

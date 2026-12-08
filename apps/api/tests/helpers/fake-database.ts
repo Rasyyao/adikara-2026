@@ -398,7 +398,7 @@ export async function createFakeDatabase(): Promise<FakeDatabase> {
         async hasPendingReply(chatId) {
           return jobs.some((j) => j.type === "CHAT_REPLY" && j.payload.chatId === chatId && (j.status === "QUEUED" || j.status === "RUNNING"));
         },
-        async addMessage({ chatId, content, material }) {
+        async addMessage({ chatId, content, material, model }) {
           const message: ChatMessageRow = { id: randomUUID(), chatId, role: "USER", content, sources: null, createdAt: new Date(Date.now() + chatMessages.length) };
           chatMessages.push(message);
           let row: ChatMaterialRow | null = null;
@@ -407,7 +407,9 @@ export async function createFakeDatabase(): Promise<FakeDatabase> {
             materials.set(row.id, { ...row, ...material, chatId });
             jobs.push({ type: "EXTRACT", payload: { materialId: row.id }, status: "QUEUED" });
           }
-          jobs.push({ type: "CHAT_REPLY", payload: { chatId, messageId: message.id }, status: "QUEUED" });
+          const payload: Record<string, string> = { chatId, messageId: message.id };
+          if (model) payload.model = model;
+          jobs.push({ type: "CHAT_REPLY", payload, status: "QUEUED" });
           queue.notified += 1;
           return { message, material: row };
         },

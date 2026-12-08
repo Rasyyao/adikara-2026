@@ -1,6 +1,7 @@
 // An AI answer as a note card for the board: the text in a box, with headings, paragraphs, bullets and numbered steps
 // set apart and large enough to read from the back of a class. Long answers continue in a second and third card.
 
+import { assessmentKindLabel, type AssessmentPayload, type AssessmentQuestion } from "../../materials/assessment-editor";
 import { lineHeightOf, wrapToWidth } from "./geometry";
 import { isTextDiagram, plain } from "./markdown";
 import type { BoardElement } from "./types";
@@ -126,4 +127,83 @@ export function noteElements(raw: string): BoardElement[] {
     }
   });
   return out;
+}
+
+const Q_W = 560;
+const Q_PAD = 24;
+const Q_GAP = 12;
+const Q_FONT = { badge: 17, question: 22, option: 19 };
+
+function layoutQuestionCard(q: AssessmentQuestion, badgeLabel: string): { height: number; draw: (x: number, y: number) => BoardElement[] } {
+  const inner = Q_W - Q_PAD * 2;
+  const badgeH = lineHeightOf(Q_FONT.badge);
+  const qLines = wrapToWidth(plain(q.question), Q_FONT.question, inner);
+  const qH = qLines.length * lineHeightOf(Q_FONT.question);
+  const optLayouts = q.options.map((o) => {
+    const lines = wrapToWidth(`${o.key}. ${plain(o.text)}`, Q_FONT.option, inner - 28);
+    const h = lines.length * lineHeightOf(Q_FONT.option) + 16;
+    return { key: o.key, lines, h };
+  });
+  const optsH = optLayouts.reduce((sum, o) => sum + o.h, 0) + Math.max(0, optLayouts.length - 1) * 8;
+  const height = Q_PAD * 2 + badgeH + 8 + qH + Q_GAP + optsH;
+
+  return {
+    height,
+    draw: (x, y) => {
+      const els: BoardElement[] = [
+        { ...box("rectangle", x, y, Q_W, height, "", "#eef2ff"), strokeColor: "#4f46e5" },
+        text(x + Q_PAD, y + Q_PAD, badgeLabel, Q_FONT.badge, "#4338ca"),
+        text(x + Q_PAD, y + Q_PAD + badgeH + 8, qLines.join("\n"), Q_FONT.question, "#1e1e1e"),
+      ];
+      let oy = y + Q_PAD + badgeH + 8 + qH + Q_GAP;
+      for (const opt of optLayouts) {
+        els.push(
+          { ...box("rectangle", x + Q_PAD, oy, inner, opt.h, "", "#ffffff"), strokeColor: "#c7d2fe" },
+          text(x + Q_PAD + 14, oy + 8, opt.lines.join("\n"), Q_FONT.option, "#1e293b"),
+        );
+        oy += opt.h + 8;
+      }
+      return els;
+    },
+  };
+}
+
+/** Places a single generated multiple-choice question on the board as a clean question card. */
+export function questionElements(q: AssessmentQuestion, kindLabel = "Soal"): BoardElement[] {
+  const card = layoutQuestionCard(q, `${kindLabel} · Soal #${q.id}`);
+  return card.draw(-Q_W / 2, 0);
+}
+
+/** Places all questions of a generated Pre-Test / Post-Test onto the board in a clean 2-column grid. */
+export function assessmentElements(test: AssessmentPayload): BoardElement[] {
+  if (test.questions.length === 0) return [];
+  const kindLabel = assessmentKindLabel(test.kind);
+  if (test.questions.length === 1) return questionElements(test.questions[0], kindLabel);
+
+  const cols = test.questions.length >= 2 ? 2 : 1;
+  const laid = test.questions.map((q) => layoutQuestionCard(q, `${kindLabel} · Soal #${q.id}`));
+  const totalW = cols * Q_W + (cols - 1) * CARD_GAP;
+  const out: BoardElement[] = [];
+
+  const titleText = `${kindLabel}: ${test.title} (${test.questions.length} soal)`;
+  const titleLines = wrapToWidth(titleText, 26, totalW);
+  const titleH = titleLines.length * lineHeightOf(26);
+  out.push(text(-totalW / 2, 0, titleLines.join("\n"), 26, "#3730a3"));
+
+  let rowY = titleH + 24;
+  for (let i = 0; i < laid.length; i += cols) {
+    const row = laid.slice(i, i + cols);
+    const rowH = Math.max(...row.map((r) => r.height));
+    row.forEach((card, cIdx) => {
+      const cx = -totalW / 2 + cIdx * (Q_W + CARD_GAP);
+      out.push(...card.draw(cx, rowY));
+    });
+    rowY += rowH + CARD_GAP;
+  }
+  return out;
+}
+
+/** Places a generated problem (Soal pemecahan masalah) on the board as a card. */
+export function problemElements(problem: { title: string; story: string }): BoardElement[] {
+  return noteElements(`# Soal: ${problem.title}\n\n${problem.story}`);
 }

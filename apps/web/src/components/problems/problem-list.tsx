@@ -11,8 +11,9 @@ import { Modal } from "@/components/ui/modal";
 import { TextField } from "@/components/ui/text-field";
 import { useToast } from "@/components/ui/toast";
 import type { ProblemMaterial, ProblemSummary } from "@/lib/api/types";
-import { EXAMPLE } from "./blocks";
+import { EXAMPLE_PROBLEM } from "./example-problem";
 import { GenerateButton } from "./generate-dialog";
+import { PROBLEM_STEPS, nextStepLine, problemChips, summaryIssues } from "./problem-steps";
 
 const dateTime = (iso: string) => new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" }).format(new Date(iso));
 
@@ -56,7 +57,9 @@ export function NewProblemButton({ materials, defaultMaterial }: { materials: Pr
   const create = async (example: boolean) => {
     setBusy(example ? "example" : "blank");
     const materialId = material || null;
-    const result = example ? await createProblemAction(EXAMPLE.title, EXAMPLE.story, EXAMPLE.challenge, materialId) : await createProblemAction(title, "", undefined, materialId);
+    const result = example
+      ? await createProblemAction(EXAMPLE_PROBLEM.title, EXAMPLE_PROBLEM.story, EXAMPLE_PROBLEM.challenge, materialId)
+      : await createProblemAction(title, "", undefined, materialId);
     if (!result.ok) {
       setBusy(null);
       return toast.error(result.message);
@@ -126,7 +129,7 @@ export function NewProblemButton({ materials, defaultMaterial }: { materials: Pr
         >
           <BookOpen size={20} strokeWidth={1.75} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
           <span>
-            <span className="block text-small font-semibold text-ink">{busy === "example" ? "Membuat contoh…" : `Mulai dari contoh: “${EXAMPLE.title}”`}</span>
+            <span className="block text-small font-semibold text-ink">{busy === "example" ? "Membuat contoh…" : `Mulai dari contoh: “${EXAMPLE_PROBLEM.title}”`}</span>
             <span className="block text-caption text-muted">Soal lengkap dengan blok dan JavaScript, siap diubah sesuai kelas Anda.</span>
           </span>
         </button>
@@ -198,6 +201,7 @@ function StatusBadge({ item }: { item: ProblemSummary }) {
 function ProblemCard({ item, showMaterial, busy, onDuplicate, onDelete, onRetry }: { item: ProblemSummary; showMaterial: boolean; busy: boolean; onDuplicate: () => void; onDelete: () => void; onRetry: () => void }) {
   const pending = item.generation === "pending";
   const failed = item.generation === "failed";
+  const chips = problemChips(item);
   return (
     <li className={`flex flex-col gap-3 rounded-lg bg-surface p-4 ${pending ? "ring-1 ring-primary/30" : ""}`} aria-busy={pending || undefined}>
       <div className="flex items-start justify-between gap-3">
@@ -223,6 +227,7 @@ function ProblemCard({ item, showMaterial, busy, onDuplicate, onDelete, onRetry 
         </div>
         <StatusBadge item={item} />
       </div>
+      {!pending && !failed && <p className="text-caption font-medium text-muted">{nextStepLine(item.status, summaryIssues(item))}</p>}
 
       {pending ? (
         <div className="flex flex-col gap-2" aria-live="polite">
@@ -238,19 +243,20 @@ function ProblemCard({ item, showMaterial, busy, onDuplicate, onDelete, onRetry 
       ) : (
         <>
           <p className="line-clamp-2 min-h-10 text-small text-muted">{item.story || "Cerita belum diisi."}</p>
-          <ul aria-label="Cara menjawab" className="grid grid-cols-2 gap-1.5">
-            <li className={`flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 ${item.modes.blocks ? "bg-primary-tint" : "bg-bg"}`}>
-              <span className="truncate text-caption font-semibold text-ink">🧩 Blok</span>
-              <span className="shrink-0 text-caption text-muted">{item.modes.blocks ? `${item.answer_blocks} blok` : "tidak"}</span>
-            </li>
-            <li className={`flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 ${item.modes.code ? "bg-primary-tint" : "bg-bg"}`}>
-              <span className="truncate text-caption font-semibold text-ink">{"</>"} JavaScript</span>
-              <span className="shrink-0 text-caption text-muted">{item.modes.code ? "ya" : "tidak"}</span>
-            </li>
+          <ul aria-label="Cara menjawab" className="flex flex-wrap gap-1.5">
+            {chips.map((label) => {
+              const active = !label.startsWith("Belum ada");
+              return (
+                <li
+                  key={label}
+                  className={`inline-flex items-center rounded-md px-2.5 py-1 text-caption font-medium ${active ? "bg-primary-tint text-primary" : "bg-bg text-muted"}`}
+                >
+                  {label}
+                </li>
+              );
+            })}
           </ul>
-          <p className="text-caption text-muted">
-            {item.issues ? `${item.issues} hal belum lengkap · ` : ""}Diubah {dateTime(item.updated_at)}
-          </p>
+          <p className="text-caption text-muted">Diubah {dateTime(item.updated_at)}</p>
         </>
       )}
 
@@ -274,7 +280,7 @@ function ProblemCard({ item, showMaterial, busy, onDuplicate, onDelete, onRetry 
               <Pencil size={16} strokeWidth={1.75} aria-hidden="true" />
               Ubah
             </Link>
-            <Link href={`/teacher/problems/${item.id}/try`} className="inline-flex min-h-10 items-center gap-1.5 rounded-md px-3 text-small font-semibold text-ink hover:bg-bg">
+            <Link href={`/teacher/problems/${item.id}?coba=1`} className="inline-flex min-h-10 items-center gap-1.5 rounded-md px-3 text-small font-semibold text-ink hover:bg-bg">
               <Eye size={16} strokeWidth={1.75} aria-hidden="true" />
               Coba
             </Link>
@@ -371,22 +377,23 @@ export function ProblemList({ items: all, materials, filter }: { items: ProblemS
 
       {items.length === 0 ? (
         <section className="flex flex-col items-center gap-4 rounded-lg bg-surface px-6 py-12 text-center">
-          <h2 className="text-h2 font-semibold text-ink">{current ? "Belum ada soal dari materi ini" : "Belum ada soal"}</h2>
+          <h2 className="text-h2 font-semibold text-ink">{current ? "Belum ada Soal Blok dari materi ini" : "Belum ada Soal Blok"}</h2>
           <p className="max-w-xl text-body text-muted">
-            Satu masalah, dua cara menjawab: menyusun blok seperti di Scratch, atau menulis JavaScript. Biarkan AI menyusun draf dari materi Anda, periksa, lalu kirim ke kelas sebagai popup saat sesi berlangsung.
+            Satu masalah, dua cara menjawab: menyusun blok atau menulis JavaScript. Susun soal secara manual atau buat draf dari materi dengan AI, lalu kirim saat sesi langsung.
           </p>
-          <ul className="grid w-full max-w-3xl gap-3 text-left sm:grid-cols-3">
-            {[
-              ["1. Susun soal", "Cerita masalah, lalu kunci blok dan/atau fungsi JavaScript dengan kasus ujinya."],
-              ["2. Kirim ke kelas", "Dari sesi langsung, soal muncul sebagai popup di layar setiap siswa."],
-              ["3. Pantau", "Lihat siapa yang sudah selesai, dengan blok atau JavaScript, dan berapa kali mencoba."],
-            ].map(([title, text]) => (
-              <li key={title} className="rounded-md border border-border p-3">
-                <p className="text-small font-semibold text-ink">{title}</p>
-                <p className="mt-0.5 text-caption text-muted">{text}</p>
+          <ol className="grid w-full max-w-4xl gap-3 text-left sm:grid-cols-2 lg:grid-cols-4">
+            {PROBLEM_STEPS.map((step, i) => (
+              <li key={step.key} className="flex flex-col gap-1.5 rounded-md border border-border bg-bg p-3">
+                <div className="flex items-center gap-2">
+                  <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary-tint text-caption font-semibold text-primary">
+                    {i + 1}
+                  </span>
+                  <p className="text-small font-semibold text-ink">{step.label}</p>
+                </div>
+                <p className="text-caption text-muted">{step.hint}</p>
               </li>
             ))}
-          </ul>
+          </ol>
           {!current && (
             <div className="flex flex-wrap justify-center gap-2">
               <NewProblemButton materials={materials} />

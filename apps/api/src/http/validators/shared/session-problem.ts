@@ -5,10 +5,16 @@ export function parseSendProblem(body: unknown): { problemId: string } {
   return { problemId: parseUuidParam(asRecord(body).problem_id, "problem_id") };
 }
 
-export function parseBlockAnswer(body: unknown): { answer: unknown } {
-  const answer = asRecord(body).answer;
-  if (!Array.isArray(answer)) throw validationError({ answer: "must be a list of { block, children? }" });
-  return { answer };
+/** Validates a Blockly workspace submission (student check and teacher preview check). */
+export function parseBlockWorkspace(body: unknown): { workspace: Record<string, unknown> } {
+  const workspace = asRecord(body).workspace;
+  if (typeof workspace !== "object" || workspace === null || Array.isArray(workspace)) {
+    throw validationError({ workspace: "must be a JSON object" });
+  }
+  if (JSON.stringify(workspace).length > LIMITS.workspaceJson) {
+    throw validationError({ workspace: `must be at most ${LIMITS.workspaceJson} characters` });
+  }
+  return { workspace: workspace as Record<string, unknown> };
 }
 
 /** What the student's browser reported after running their code against the tests. */

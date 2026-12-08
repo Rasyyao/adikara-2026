@@ -135,6 +135,8 @@ describe("teacher insights", () => {
         questions: [],
         students: [{ name: "Siswa Dua", reason: "r", action: "a" }],
         next_steps: ["Ulangi materi variabel"],
+        data_note: "",
+        practice_questions: [],
       });
       expect((await request(app).get(path).set(auth(TEACHER_AUTH))).body.report.feedback.summary).toMatch(/variabel/);
     });

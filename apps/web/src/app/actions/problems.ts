@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { ApiError } from "@/lib/api/errors";
 import { problemsApi } from "@/lib/api/endpoints";
-import type { Challenge, Problem, PuzzleGrade, PuzzleNode } from "@/lib/api/types";
+import type { BlockCheck, Challenge, Problem } from "@/lib/api/types";
 import { requireActionToken } from "@/lib/auth/dal";
 import { isUuid } from "@/lib/validation/auth";
 import type { ActionResult } from "./sessions";
@@ -91,6 +91,11 @@ export async function listReadyProblemsAction() {
   return call([], async (token) => (await problemsApi.list(token)).items.filter((p) => p.status === "ready" && p.generation === null));
 }
 
+/** All generated/saved problems of the teacher (ready or draft) that have finished generation. */
+export async function listProblemsAction() {
+  return call([], async (token) => (await problemsApi.list(token)).items.filter((p) => p.generation === null));
+}
+
 export async function setProblemStatusAction(id: string, status: Problem["status"]) {
   const result = await call([id], async (token) => (await problemsApi.setStatus(token, id, status)).problem);
   if (result.ok) revalidatePath("/teacher/problems");
@@ -109,6 +114,6 @@ export async function deleteProblemAction(id: string) {
   return result;
 }
 
-export async function checkProblemAction(id: string, answer: PuzzleNode[]): Promise<ActionResult<{ data: PuzzleGrade }>> {
-  return call([id], (token) => problemsApi.check(token, id, answer));
+export async function checkProblemAction(id: string, workspace: unknown): Promise<ActionResult<{ data: BlockCheck }>> {
+  return call([id], async (token) => await problemsApi.check(token, id, workspace));
 }

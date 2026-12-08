@@ -19,7 +19,7 @@ import type { BoardScene, ChatView, ParticipantView, SessionMaterial, SessionSta
 import { ConnectionBadge } from "./connection-badge";
 import { createLiveChannel, liveEventOf } from "./board/live-sync";
 import type { BoardMaterialInfo } from "./board/material-panel";
-import { SessionProblems } from "./problems/session-problems";
+import { SessionProblems, type BoardProblemPayload } from "./problems/session-problems";
 import { SessionQuizList } from "./quiz/session-quiz-list";
 import { SessionWhiteboard } from "./session-whiteboard";
 import { StatusChip } from "./status-chip";
@@ -66,6 +66,28 @@ export function TeacherLiveSession({ sessionId, className, initial, materials, b
   const [pending, startTransition] = useTransition();
   /** Board events of the stream, handed to the whiteboard drawn on together with the class. */
   const [liveBoard] = useState(createLiveChannel);
+  const [externalProblem, setExternalProblem] = useState<{
+    id: number;
+    card: { type: "problem"; sessionProblemId: string; problemId: string | null; sessionId: string; title: string; modes: { blocks: boolean; code: boolean } };
+  } | null>(null);
+
+  const putProblemOnBoard = useCallback(
+    (payload: BoardProblemPayload) => {
+      setView("board");
+      setExternalProblem((current) => ({
+        id: (current?.id ?? 0) + 1,
+        card: {
+          type: "problem",
+          sessionProblemId: payload.sessionProblemId,
+          problemId: payload.problemId,
+          sessionId,
+          title: payload.title,
+          modes: payload.modes,
+        },
+      }));
+    },
+    [sessionId],
+  );
 
   const onEvent = useCallback<StreamHandler>(
     (type, data) => {
@@ -222,7 +244,13 @@ export function TeacherLiveSession({ sessionId, className, initial, materials, b
             </Button>
           )}
           {live.status !== "ENDED" && (
-            <SessionProblems sessionId={sessionId} materialId={material?.id ?? null} channel={liveBoard} live={live.status === "ACTIVE"} />
+            <SessionProblems
+              sessionId={sessionId}
+              materialId={material?.id ?? null}
+              channel={liveBoard}
+              live={live.status === "ACTIVE"}
+              onPutOnBoard={putProblemOnBoard}
+            />
           )}
         </div>
       </div>
@@ -234,6 +262,7 @@ export function TeacherLiveSession({ sessionId, className, initial, materials, b
           initial={board}
           material={materialInfo}
           live={live.status === "ENDED" ? null : { channel: liveBoard, role: "teacher" }}
+          externalProblem={externalProblem}
         />
       </div>
 

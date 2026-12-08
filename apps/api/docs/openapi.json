@@ -38,7 +38,7 @@
     },
     {
       "name": "Teacher · problems",
-      "description": "Endpoints for teachers (admins can use them too). Log in at `POST /auth/login`. Problem-solving drafts: a story and one challenge, solved with blocks and/or JavaScript. For blocks the teacher arranges the answer; blocks left out are distractors and students rebuild the answer from the shuffled blocks. For JavaScript the student writes a function that must pass the teacher's test cases."
+      "description": "Endpoints for teachers (admins can use them too). Log in at `POST /auth/login`. Problem-solving drafts: a story and one challenge, solved by building a function with Blockly blocks (and optionally JavaScript). Answers are graded server-side against input → output test cases (some shown as examples, others hidden)."
     },
     {
       "name": "Teacher · sessions",
@@ -63,6 +63,10 @@
     {
       "name": "Shared · sessions",
       "description": "Endpoints that more than one role uses. The live event stream of a session, and the whiteboard drawn on together, for the teacher who runs it and the students who joined."
+    },
+    {
+      "name": "Shared · visual-images",
+      "description": "Endpoints that more than one role uses. AI-generated visualization images stored by the worker, served for teacher chats and live session boards."
     }
   ],
   "paths": {
@@ -3772,7 +3776,7 @@
           "Teacher · problems"
         ],
         "summary": "My problem drafts",
-        "description": "Newest change first; an admin gets every teacher's. `issues` counts what is unfinished; `answer_blocks` counts the answer key; `modes` says blocks and/or code; `material` is the material it belongs to; `generation` is `pending` while the AI writes it and `failed` when it could not.\n\n**For:** Teacher · **Access:** staff (teachers and admins)",
+        "description": "Newest change first; an admin gets every teacher's. `issues` counts what is unfinished; `answer_blocks` counts the legacy answer key; `examples` and `hidden_tests` count visible example tests and hidden tests; `modes` says blocks and/or code; `material` is the material it belongs to; `generation` is `pending` while the AI writes it and `failed` when it could not.\n\n**For:** Teacher · **Access:** staff (teachers and admins)",
         "operationId": "get_problems",
         "parameters": [
           {
@@ -4219,7 +4223,7 @@
           "Teacher · problems"
         ],
         "summary": "A problem with its answer key",
-        "description": "The challenge with its blocks, `solution` and `code` (JavaScript task with `reference` and `tests`, or null). `issues` lists what is unfinished (`story_missing`, `prompt_missing`, `no_mode`, `solution_missing`, `container_empty`, `code_tests_missing`).\n\n**For:** Teacher · **Access:** staff (teachers and admins)",
+        "description": "The challenge with its `toolbox`, optional `blockKey`, `allowCode` and `code` (function signature, starter/reference and `tests` with `example`). `issues` lists what is unfinished (`story_missing`, `prompt_missing`, `function_missing`, `tests_missing`, `examples_missing`, `key_failing`).\n\n**For:** Teacher · **Access:** staff (teachers and admins)",
         "operationId": "get_problems_id",
         "parameters": [
           {
@@ -4341,7 +4345,7 @@
           "Teacher · problems"
         ],
         "summary": "Save a problem draft",
-        "description": "Replaces title, story and the challenge. A block in `solution` is used at most once; only `loop` and `if` blocks hold `children`. `code` null turns JavaScript off. `material_id` moves it to another material (null: none; left out: unchanged). A ready problem saved with something unfinished goes back to draft.\n\n**For:** Teacher · **Access:** staff (teachers and admins)",
+        "description": "Replaces title, story and the challenge (`toolbox`, optional `blockKey`, `allowCode`, and `code` with `tests[].example`). `material_id` moves it to another material (null: none; left out: unchanged). A ready problem saved with something unfinished goes back to draft.\n\n**For:** Teacher · **Access:** staff (teachers and admins)",
         "operationId": "put_problems_id",
         "parameters": [
           {
@@ -4368,57 +4372,41 @@
                 "title": "Robot ke bendera",
                 "story": "…",
                 "challenge": {
-                  "prompt": "Susun langkah robot sampai ke bendera.",
-                  "hint": "Robot harus belok sebelum maju lagi.",
-                  "ordered": true,
-                  "blocks": [
-                    {
-                      "id": "b1",
-                      "kind": "event",
-                      "text": "ketika mulai"
-                    },
-                    {
-                      "id": "b2",
-                      "kind": "loop",
-                      "text": "ulangi 3 kali"
-                    },
-                    {
-                      "id": "b3",
-                      "kind": "action",
-                      "text": "maju 1 langkah"
-                    },
-                    {
-                      "id": "b4",
-                      "kind": "action",
-                      "text": "lompat"
-                    }
+                  "prompt": "Buat fungsi untuk menghitung total langkah robot mengelilingi taman.",
+                  "hint": "Kalikan jumlah sisi dengan panjang tiap sisi.",
+                  "toolbox": [
+                    "variabel",
+                    "matematika",
+                    "logika",
+                    "jika",
+                    "ulangi"
                   ],
-                  "solution": [
-                    {
-                      "block": "b1"
-                    },
-                    {
-                      "block": "b2",
-                      "children": [
-                        {
-                          "block": "b3"
-                        }
-                      ]
-                    }
-                  ],
+                  "blockKey": null,
+                  "allowCode": true,
                   "code": {
                     "fn": "langkahKeBendera",
                     "params": [
-                      "jarak"
+                      "sisi",
+                      "panjang"
                     ],
-                    "starter": "function langkahKeBendera(jarak) {\n  \n}\n",
-                    "reference": "function langkahKeBendera(jarak) {\n  return jarak;\n}\n",
+                    "starter": "function langkahKeBendera(sisi, panjang) {\n  \n}\n",
+                    "reference": "function langkahKeBendera(sisi, panjang) {\n  return sisi * panjang;\n}\n",
                     "tests": [
                       {
                         "args": [
+                          4,
                           3
                         ],
-                        "expected": 3
+                        "expected": 12,
+                        "example": true
+                      },
+                      {
+                        "args": [
+                          3,
+                          5
+                        ],
+                        "expected": 15,
+                        "example": false
                       }
                     ]
                   }
@@ -5115,7 +5103,7 @@
           "Teacher · problems"
         ],
         "summary": "Try the blocks as a student",
-        "description": "Grades a block arrangement. `blocks` says per placed block `right`, `misplaced` (the answer needs it elsewhere) or `extra` (a distractor); `missing` counts answer blocks not placed yet.\n\n**For:** Teacher · **Access:** staff (teachers and admins)",
+        "description": "Grades a Blockly `workspace` against all test cases without saving anything. Returns `{ solved, errors, examples, hidden }` with full per-case results for example tests and pass counts for hidden tests.\n\n**For:** Teacher · **Access:** staff (teachers and admins)",
         "operationId": "post_problems_id_check",
         "parameters": [
           {
@@ -5134,23 +5122,16 @@
               "schema": {
                 "type": "object",
                 "required": [
-                  "answer"
+                  "workspace"
                 ]
               },
               "example": {
-                "answer": [
-                  {
-                    "block": "b1"
-                  },
-                  {
-                    "block": "b2",
-                    "children": [
-                      {
-                        "block": "b3"
-                      }
-                    ]
+                "workspace": {
+                  "blocks": {
+                    "languageVersion": 0,
+                    "blocks": []
                   }
-                ]
+                }
               }
             }
           }
@@ -5162,7 +5143,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The grade",
+            "description": "The grade result",
             "content": {
               "application/json": {
                 "schema": {
@@ -5235,6 +5216,22 @@
                   "error": {
                     "code": "problem_not_found",
                     "message": "Problem not found"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The problem has no function or test cases yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "mode_unavailable",
+                    "message": "This problem is not solved with blocks"
                   }
                 }
               }
@@ -7773,7 +7770,7 @@
           "Teacher · sessions"
         ],
         "summary": "Who solved a problem, and how",
-        "description": "`summary` (joined, opened, solved, solved with blocks / code) and one row per student in the session: `solved`, `working` or `waiting` (not opened yet), with how they solved it, block checks, code runs, tests passed and their last code.\n\n**For:** Teacher · **Access:** staff (teachers and admins)",
+        "description": "`summary` (joined, opened, solved, solved with blocks / code) and one row per student in the session: `solved`, `working` or `waiting` (not opened yet), with how they solved it, block checks, `last_check` (`{ passed, total }` or null), code runs, tests passed and their last code.\n\n**For:** Teacher · **Access:** staff (teachers and admins)",
         "operationId": "get_sessions_id_problems_problemId_results",
         "parameters": [
           {
@@ -8172,6 +8169,83 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ChatList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "unauthenticated",
+                    "message": "Authentication required"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Logged in, but the role is not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "forbidden",
+                    "message": "You do not have access to this resource"
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "internal_error",
+                    "message": "Internal server error"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "x-access": "staff",
+        "x-role": "teacher"
+      }
+    },
+    "/chats/models": {
+      "get": {
+        "tags": [
+          "Teacher · chats"
+        ],
+        "summary": "Chat models a teacher can choose",
+        "description": "Models accepted in the optional `model` field of `POST /chats/{id}/messages`. Exactly one is marked `default: true`.\n\n**For:** Teacher · **Access:** staff (teachers and admins)",
+        "operationId": "get_chats_models",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The available chat models",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatModelList"
                 }
               }
             }
@@ -8887,7 +8961,7 @@
           "Teacher · chats"
         ],
         "summary": "Send a message (and optionally a file)",
-        "description": "Send `text` as JSON, or as multipart form data together with a `file`. A file is stored and read by the worker, then used as knowledge of this chat only. Answers 202 at once: the reply arrives later, see `GET /chats/{id}/messages`. If the file cannot be read, the material shows `FAILED` with the reason and the AI says so in its reply.\n\n**For:** Teacher · **Access:** staff (teachers and admins)\n\n**Middleware:** upload:file",
+        "description": "Send `text` as JSON, or as multipart form data together with a `file`, plus an optional `model` id. A file is stored and read by the worker, then used as knowledge of this chat only. Answers 202 at once: the reply arrives later, see `GET /chats/{id}/messages`. If the file cannot be read, the material shows `FAILED` with the reason and the AI says so in its reply.\n\n**For:** Teacher · **Access:** staff (teachers and admins)\n\n**Middleware:** upload:file",
         "operationId": "post_chats_id_messages",
         "parameters": [
           {
@@ -8901,7 +8975,7 @@
         ],
         "requestBody": {
           "required": true,
-          "description": "Plain `application/json` with only `text` is accepted too.",
+          "description": "Plain `application/json` with `text` (and optional `model`) is accepted too.",
           "content": {
             "multipart/form-data": {
               "schema": {
@@ -10408,7 +10482,7 @@
           "Student · sessions"
         ],
         "summary": "Open a problem",
-        "description": "The story and the challenge without its answers (no block solution, no reference code), and your attempt, started on first open.\n\n**For:** Student · **Access:** student (students only (role USER))",
+        "description": "The story and the challenge without its answers (no blockKey, no hidden test values, no reference code), and your attempt, started on first open.\n\n**For:** Student · **Access:** student (students only (role USER))",
         "operationId": "get_sessions_id_problems_problemId",
         "parameters": [
           {
@@ -10556,7 +10630,7 @@
           "Student · sessions"
         ],
         "summary": "Check your blocks",
-        "description": "Grades your arrangement (`right`, `misplaced`, `extra` per block; `missing` answer blocks) and records the try. A right one solves the problem.\n\n**For:** Student · **Access:** student (students only (role USER))",
+        "description": "Grades your Blockly workspace against all test cases, records the try, and returns `{ result: { solved, errors, examples, hidden }, attempt }`. Passing all tests solves the problem.\n\n**For:** Student · **Access:** student (students only (role USER))",
         "operationId": "post_sessions_id_problems_problemId_check",
         "parameters": [
           {
@@ -10583,23 +10657,16 @@
               "schema": {
                 "type": "object",
                 "required": [
-                  "answer"
+                  "workspace"
                 ]
               },
               "example": {
-                "answer": [
-                  {
-                    "block": "b1"
-                  },
-                  {
-                    "block": "b2",
-                    "children": [
-                      {
-                        "block": "b3"
-                      }
-                    ]
+                "workspace": {
+                  "blocks": {
+                    "languageVersion": 0,
+                    "blocks": []
                   }
-                ]
+                }
               }
             }
           }
@@ -10611,7 +10678,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The grade and your attempt",
+            "description": "The grade result and your attempt",
             "content": {
               "application/json": {
                 "schema": {
@@ -11236,6 +11303,118 @@
                   "error": {
                     "code": "session_not_found",
                     "message": "Session not found"
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "internal_error",
+                    "message": "Internal server error"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "x-access": "authenticated",
+        "x-role": "shared"
+      }
+    },
+    "/visual-images/{teacherId}/{file}": {
+      "get": {
+        "tags": [
+          "Shared · visual-images"
+        ],
+        "summary": "An AI-generated picture of a visualization",
+        "description": "Streams an AI-generated visualization image from object storage. The Python worker writes these under `visuals/{teacherId}/` and stores the key in the chat's visual JSON. Accessible to any logged-in account because the image sits on a live board students see.\n\n**For:** Shared · **Access:** authenticated (any logged-in account)",
+        "operationId": "get_visual_images_teacherId_file",
+        "parameters": [
+          {
+            "name": "teacherId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "file",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The image bytes",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed teacherId or file name.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "validation_error",
+                    "message": "Invalid file name"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "unauthenticated",
+                    "message": "Authentication required"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The image does not exist in storage.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "image_not_found",
+                    "message": "Image not found"
                   }
                 }
               }
@@ -12583,6 +12762,48 @@
           }
         }
       },
+      "ChatModelView": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "description",
+          "default"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": [
+              "gemini-3.8-flash",
+              "gemini-3.5-flash-lite",
+              "google/gemini-3.1-pro-preview"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "default": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ChatModelList": {
+        "type": "object",
+        "required": [
+          "models"
+        ],
+        "properties": {
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChatModelView"
+            }
+          }
+        }
+      },
       "SendMessageRequest": {
         "type": "object",
         "required": [
@@ -12598,6 +12819,15 @@
             "type": "string",
             "format": "binary",
             "description": "Optional. PDF, DOCX or PPTX, up to the upload limit (20 MB by default)."
+          },
+          "model": {
+            "type": "string",
+            "enum": [
+              "gemini-3.8-flash",
+              "gemini-3.5-flash-lite",
+              "google/gemini-3.1-pro-preview"
+            ],
+            "description": "Optional. AI model id for the reply."
           }
         }
       },

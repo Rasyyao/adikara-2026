@@ -1,4 +1,5 @@
 import { extname } from "node:path";
+import { CHAT_MODELS, isChatModelId, type ChatModelId } from "../../../config/chat-models.js";
 import { asRecord, throwIfInvalid, validationError, type Fields } from "../shared/common.js";
 
 export const MAX_MESSAGE_CHARS = 4000;
@@ -44,6 +45,17 @@ export function parseMessageText(body: unknown): string {
   else if (TEXT_CONTROL_CHARS.test(text)) fields.text = "must not contain control characters";
   throwIfInvalid(fields);
   return text;
+}
+
+/** Optional chat model choice. Absent or empty string means use the worker's default. */
+export function parseChatModel(body: unknown): ChatModelId | null {
+  const record = typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+  const raw = record.model;
+  if (raw === undefined || raw === "") return null;
+  if (typeof raw !== "string" || !isChatModelId(raw)) {
+    throw validationError({ model: `must be one of: ${CHAT_MODELS.map((m) => m.id).join(", ")}` });
+  }
+  return raw;
 }
 
 export const MAX_EDITED_CONTENT_CHARS = 100_000;

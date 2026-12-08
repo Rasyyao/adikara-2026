@@ -54,6 +54,7 @@ const TABLE: Record<string, [role: string, access: string]> = {
 
   "post /chats": ["teacher", "staff"],
   "get /chats": ["teacher", "staff"],
+  "get /chats/models": ["teacher", "staff"],
   "get /chats/:id": ["teacher", "staff"],
   "delete /chats/:id": ["teacher", "staff"],
   "get /chats/:id/messages": ["teacher", "staff"],
@@ -96,6 +97,7 @@ const TABLE: Record<string, [role: string, access: string]> = {
 
   "get /sessions/:id/events": ["shared", "authenticated"],
   "post /sessions/:id/live": ["shared", "authenticated"],
+  "get /visual-images/:teacherId/:file": ["shared", "authenticated"],
 };
 
 const routes = realRouteGroups().flatMap((g) => g.routes.map((r) => ({ role: g.role, ...r, name: `${r.method} ${r.path}` })));

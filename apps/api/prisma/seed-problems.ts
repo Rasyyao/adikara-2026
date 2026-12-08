@@ -4,7 +4,7 @@
  * The demo materials have no files; upload one to them to try "Buat dengan AI".
  */
 import type { PrismaClient } from "../src/generated/prisma/client.js";
-import type { BlockKind, Challenge, PuzzleBlock, PuzzleNode } from "../src/lib/block-puzzle.js";
+import { DEFAULT_TOOLBOX, type BlockKind, type Challenge, type PuzzleBlock, type PuzzleNode } from "../src/lib/block-puzzle.js";
 
 const b = (id: string, kind: BlockKind, text: string): PuzzleBlock => ({ id, kind, text });
 const n = (block: string, ...children: PuzzleNode[]): PuzzleNode => (children.length ? { block, children } : { block });
@@ -39,6 +39,9 @@ export const DEMO_PROBLEMS: DemoProblem[] = [
     challenge: {
       prompt: "Susun program lengkap agar robot menyiram keempat tanaman.",
       hint: "Pola satu sisi diulang sebanyak jumlah sudut.",
+      toolbox: [...DEFAULT_TOOLBOX],
+      blockKey: null,
+      allowCode: true,
       ordered: true,
       blocks: [
         b("g1", "event", "ketika mulai"),
@@ -58,9 +61,9 @@ export const DEMO_PROBLEMS: DemoProblem[] = [
         reference:
           "function hitungLangkah(sisi, panjang) {\n  let langkah = 0;\n  for (let i = 0; i < sisi; i++) {\n    langkah += panjang;\n  }\n  return langkah;\n}\n",
         tests: [
-          { args: [4, 3], expected: 12 },
-          { args: [4, 5], expected: 20 },
-          { args: [3, 2], expected: 6 },
+          { args: [4, 3], expected: 12, example: true },
+          { args: [4, 5], expected: 20, example: true },
+          { args: [3, 2], expected: 6, example: false },
         ],
       },
     },
@@ -76,6 +79,9 @@ export const DEMO_PROBLEMS: DemoProblem[] = [
     challenge: {
       prompt: "Susun program yang menghitung tabungan Sinta sampai cukup, lalu menampilkan jumlah harinya.",
       hint: "Jangan lupa mengatur nilai awal sebelum perulangan.",
+      toolbox: [...DEFAULT_TOOLBOX],
+      blockKey: null,
+      allowCode: true,
       ordered: true,
       blocks: [
         b("g1", "event", "ketika mulai"),
@@ -96,9 +102,9 @@ export const DEMO_PROBLEMS: DemoProblem[] = [
         reference:
           "function hariMenabung(target, perHari) {\n  let tabungan = 0;\n  let hari = 0;\n  while (tabungan < target) {\n    tabungan += perHari;\n    hari++;\n  }\n  return hari;\n}\n",
         tests: [
-          { args: [50000, 5000], expected: 10 },
-          { args: [12000, 5000], expected: 3 },
-          { args: [0, 5000], expected: 0 },
+          { args: [50000, 5000], expected: 10, example: true },
+          { args: [12000, 5000], expected: 3, example: true },
+          { args: [0, 5000], expected: 0, example: false },
         ],
       },
     },
@@ -114,6 +120,9 @@ export const DEMO_PROBLEMS: DemoProblem[] = [
     challenge: {
       prompt: "Susun program lampu lalu lintas sampai 10 putaran selesai, lalu matikan lampu.",
       hint: "Blok matikan lampu ada di luar perulangan.",
+      toolbox: [...DEFAULT_TOOLBOX],
+      blockKey: null,
+      allowCode: true,
       ordered: true,
       blocks: [
         b("g1", "event", "ketika mulai"),
@@ -131,8 +140,8 @@ export const DEMO_PROBLEMS: DemoProblem[] = [
         starter: "function lamaLampu(putaran) {\n  // berapa detik lampu menyala sampai semua putaran selesai?\n  \n}\n",
         reference: "function lamaLampu(putaran) {\n  return putaran * (30 + 5 + 30);\n}\n",
         tests: [
-          { args: [10], expected: 650 },
-          { args: [1], expected: 65 },
+          { args: [10], expected: 650, example: true },
+          { args: [1], expected: 65, example: false },
         ],
       },
     },
@@ -148,6 +157,9 @@ export const DEMO_PROBLEMS: DemoProblem[] = [
     challenge: {
       prompt: "Susun program yang menentukan tuntas atau remedial untuk ke-30 siswa.",
       hint: "Gunakan dua blok jika: satu untuk tuntas, satu untuk remedial.",
+      toolbox: [...DEFAULT_TOOLBOX],
+      blockKey: null,
+      allowCode: true,
       ordered: true,
       blocks: [
         b("g1", "event", "ketika mulai"),
@@ -167,10 +179,10 @@ export const DEMO_PROBLEMS: DemoProblem[] = [
         starter: 'function statusNilai(nilai) {\n  // kembalikan "tuntas" atau "remedial"\n  \n}\n',
         reference: 'function statusNilai(nilai) {\n  if (nilai >= 75) return "tuntas";\n  return "remedial";\n}\n',
         tests: [
-          { args: [80], expected: "tuntas" },
-          { args: [75], expected: "tuntas" },
-          { args: [74], expected: "remedial" },
-          { args: [0], expected: "remedial" },
+          { args: [80], expected: "tuntas", example: true },
+          { args: [75], expected: "tuntas", example: true },
+          { args: [74], expected: "remedial", example: false },
+          { args: [0], expected: "remedial", example: false },
         ],
       },
     },
@@ -186,6 +198,9 @@ export const DEMO_PROBLEMS: DemoProblem[] = [
     challenge: {
       prompt: "Susun program pintu otomatis dari toko buka sampai tutup, lalu kunci pintunya.",
       hint: "Kunci pintu setelah perulangan selesai.",
+      toolbox: [...DEFAULT_TOOLBOX],
+      blockKey: null,
+      allowCode: false,
       ordered: true,
       blocks: [
         b("g1", "event", "ketika toko dibuka"),
@@ -198,7 +213,16 @@ export const DEMO_PROBLEMS: DemoProblem[] = [
         b("g8", "action", "tunggu 30 detik"),
       ],
       solution: [n("g1"), c("g2", [c("g3", [n("g4"), n("g5"), n("g6")])]), n("g7")],
-      code: null,
+      code: {
+        fn: "aksiPintu",
+        params: ["adaOrang"],
+        starter: 'function aksiPintu(adaOrang) {\n  // kembalikan "buka" atau "tutup"\n  \n}\n',
+        reference: 'function aksiPintu(adaOrang) {\n  return adaOrang ? "buka" : "tutup";\n}\n',
+        tests: [
+          { args: [true], expected: "buka", example: true },
+          { args: [false], expected: "tutup", example: false },
+        ],
+      },
     },
   },
   {
@@ -210,6 +234,9 @@ export const DEMO_PROBLEMS: DemoProblem[] = [
     challenge: {
       prompt: "Susun langkah-langkah membuat teh manis dari awal sampai akhir.",
       hint: "",
+      toolbox: [...DEFAULT_TOOLBOX],
+      blockKey: null,
+      allowCode: false,
       ordered: true,
       blocks: [
         b("g1", "event", "ketika mulai"),

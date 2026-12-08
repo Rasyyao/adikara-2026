@@ -48,3 +48,8 @@ Thumbs.db
 .vercel
 .turbo
 *.pem
+
+# AI agent setup (local only)
+/.agents/
+/CLAUDE.md
+/AGENTS.md

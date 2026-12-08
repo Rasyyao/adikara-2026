@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { extractMindmapFromContent } from "@/components/materials/mindmap-parse";
 import { diagramPseudocode, diagramSteps } from "@/components/session/board/diagram";
-import { extractVisualFromContent, parseVisual, setVisualSaved, visualElements, type Visual } from "@/components/session/board/visual";
+import { extractVisualFromContent, flowSteps, parseVisual, setVisualSaved, visualElements, type FlowNode, type FlowShape, type Visual } from "@/components/session/board/visual";
 
 const fenced = (raw: object) => "Ini visualnya:\n```visual\n" + JSON.stringify(raw) + "\n```\nSelesai.";
 
@@ -114,6 +114,63 @@ describe("which visuals play", () => {
   it("a timeline has no code, so it is only shown", () => {
     const els = visualElements(parseVisual({ type: "timeline", title: "T", items: [{ label: "a" }, { label: "b" }] })!);
     expect(diagramPseudocode(els, idOf(els))).toEqual([]);
+  });
+  it("a concept or comparison visual uses human analogy cards without forcing code playback", () => {
+    const rawConcept = {
+      type: "concept",
+      title: "Konsep Variabel: Analogi Gelas & Air",
+      intro: "Variabel ibarat gelas yang memiliki label nama dan berisi cairan.",
+      analogy: "Gelas adalah ruang penyimpanan, label di gelas adalah nama variabel, dan air di dalamnya adalah nilainya.",
+      columns: [
+        { icon: "🏷️", title: "Label Gelas", subtitle: "Analogi: Nama Variabel", points: ["Penanda unik wadah", "Contoh: skor"] },
+        { icon: "🥛", title: "Isi Air", subtitle: "Analogi: Nilai Data", points: ["Isi di dalam gelas yang bisa diganti", "Contoh: 100"] },
+      ],
+    };
+    const parsed = parseVisual(rawConcept)!;
+    expect(parsed.type).toBe("concept");
+    expect(parsed.analogy).toContain("Gelas adalah ruang penyimpanan");
+    expect(parsed.intro).toContain("Variabel ibarat gelas");
+    if (parsed.type === "concept") {
+      expect(parsed.columns[0].icon).toBe("🏷️");
+      expect(parsed.columns[0].subtitle).toBe("Analogi: Nama Variabel");
+    }
+    const els = visualElements(parsed);
+    expect(diagramPseudocode(els, idOf(els))).toEqual([]);
+    expect(diagramSteps(els, idOf(els)).length).toBeGreaterThan(1);
+  });
+  it("flowSteps dynamically prioritizes decision branch based on variable value", () => {
+    const flowWithPositive: FlowShape = {
+      nodes: [
+        { id: "start", kind: "start", label: "Mulai", hint: null },
+        { id: "assign", kind: "step", label: "int jumlah = 3;", hint: null },
+        { id: "dec", kind: "decision", label: "jumlah > 0?", hint: null },
+        { id: "yes_step", kind: "step", label: "Cetak Positif", hint: null },
+        { id: "no_step", kind: "step", label: "Cetak Negatif", hint: null },
+        { id: "end", kind: "end", label: "Selesai", hint: null },
+      ],
+      edges: [
+        { from: "start", to: "assign", label: null },
+        { from: "assign", to: "dec", label: null },
+        { from: "dec", to: "yes_step", label: "Ya" },
+        { from: "dec", to: "no_step", label: "Tidak" },
+        { from: "yes_step", to: "end", label: null },
+        { from: "no_step", to: "end", label: null },
+      ],
+    };
+
+    const stepsPos = flowSteps(flowWithPositive);
+    // When jumlah = 3, after dec it should take yes_step first
+    const decIndexPos = stepsPos.findIndex((s) => s.node === "dec");
+    expect(stepsPos[decIndexPos + 1].node).toBe("yes_step");
+
+    // When jumlah = -9, after dec it should take no_step first
+    const flowWithNegative: FlowShape = {
+      ...flowWithPositive,
+      nodes: flowWithPositive.nodes.map((n: FlowNode) => (n.id === "assign" ? { ...n, label: "int jumlah = -9;" } : n)),
+    };
+    const stepsNeg = flowSteps(flowWithNegative);
+    const decIndexNeg = stepsNeg.findIndex((s) => s.node === "dec");
+    expect(stepsNeg[decIndexNeg + 1].node).toBe("no_step");
   });
 });
 

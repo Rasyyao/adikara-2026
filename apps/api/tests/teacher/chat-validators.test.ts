@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { CHAT_MODELS } from "../../src/config/chat-models.js";
 import { AppError } from "../../src/http/errors.js";
 import {
   MAX_MESSAGE_CHARS,
+  parseChatModel,
   parseCreateChat,
   parseMessageQuery,
   parseMessageText,
@@ -143,6 +145,25 @@ describe("parseMessageQuery", () => {
     });
     it("reports every bad field at once", () => {
       expect(Object.keys(fieldsOf(() => parseMessageQuery({ limit: "0", after: "x" }))).sort()).toEqual(["after", "limit"]);
+    });
+  });
+});
+
+describe("parseChatModel", () => {
+  describe("success", () => {
+    it.each([undefined, null, {}, { model: undefined }, { model: "" }])("returns null when absent or empty: %j", (body) => {
+      expect(parseChatModel(body)).toBeNull();
+    });
+    it.each(CHAT_MODELS.map((m) => m.id))("accepts %s", (id) => {
+      expect(parseChatModel({ model: id })).toBe(id);
+    });
+  });
+  describe("failure", () => {
+    it.each(["gpt-4o", " gemini-3.8-flash ", "unknown"])("rejects unknown model %j", (model) => {
+      expect(fieldsOf(() => parseChatModel({ model })).model).toMatch(/^must be one of: /);
+    });
+    it.each([null, 123, true, ["gemini-3.8-flash"], {}])("rejects non-string %j", (model) => {
+      expect(fieldsOf(() => parseChatModel({ model })).model).toMatch(/^must be one of: /);
     });
   });
 });

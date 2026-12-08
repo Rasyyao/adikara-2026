@@ -81,6 +81,7 @@ export function boundsOf(el: BoardElement): Bounds {
     case "rectangle":
     case "ellipse":
     case "diamond":
+    case "image":
       return { x: Math.min(el.x, el.x + el.width), y: Math.min(el.y, el.y + el.height), w: Math.abs(el.width), h: Math.abs(el.height) };
     case "text": {
       const { w, h } = measureText(el.text, el.fontSize);
@@ -91,6 +92,7 @@ export function boundsOf(el: BoardElement): Bounds {
       return { x: el.x, y: el.y, w: layout.w * el.scale, h: layout.h * el.scale };
     }
     case "quiz":
+    case "problem":
       return { x: el.x, y: el.y, w: el.width, h: el.height };
     default: {
       const xs = el.points.map((p) => p[0] + el.x);
@@ -151,7 +153,9 @@ export function hitElement(el: BoardElement, p: Point, tol: number): boolean {
       const slack = tol / el.scale;
       return layout.nodes.some((n) => px >= n.x - slack && px <= n.x + n.width + slack && py >= n.y - slack && py <= n.y + n.height + slack);
     }
-    case "quiz": {
+    case "quiz":
+    case "problem":
+    case "image": {
       const b = boundsOf(el);
       return p[0] >= b.x - tol && p[0] <= b.x + b.w + tol && p[1] >= b.y - tol && p[1] <= b.y + b.h + tol;
     }
@@ -297,9 +301,17 @@ export function transformElements(els: BoardElement[], from: Bounds, to: Bounds)
         const x2 = mapX(b.x + b.w);
         return { ...el, x: Math.min(x1, x2), y: Math.min(mapY(b.y), mapY(b.y + b.h)), scale: el.scale * factor, version };
       }
-      case "quiz": {
-        // a quiz card keeps its proportions, so its QR code stays square and scannable
+      case "quiz":
+      case "problem": {
+        // a quiz/problem card keeps its proportions, so its card layout stays crisp
         const factor = Math.max(0.3, (Math.abs(sx) + Math.abs(sy)) / 2);
+        const x1 = mapX(el.x);
+        const x2 = mapX(el.x + el.width);
+        return { ...el, x: Math.min(x1, x2), y: Math.min(mapY(el.y), mapY(el.y + el.height)), width: el.width * factor, height: el.height * factor, version };
+      }
+      case "image": {
+        // an illustration keeps its aspect ratio when resized
+        const factor = Math.max(0.1, (Math.abs(sx) + Math.abs(sy)) / 2);
         const x1 = mapX(el.x);
         const x2 = mapX(el.x + el.width);
         return { ...el, x: Math.min(x1, x2), y: Math.min(mapY(el.y), mapY(el.y + el.height)), width: el.width * factor, height: el.height * factor, version };
@@ -344,7 +356,7 @@ export function arrowHeadPath(el: PointsElement): string {
 const isPoint = (value: unknown): value is Point =>
   Array.isArray(value) && value.length >= 2 && typeof value[0] === "number" && typeof value[1] === "number";
 
-const DIAGRAM_KINDS: DiagramKind[] = ["flow", "timeline", "comparison", "trace"];
+const DIAGRAM_KINDS: DiagramKind[] = ["flow", "timeline", "comparison", "concept", "trace", "illustration"];
 const NODE_KINDS: FlowNodeKind[] = ["start", "step", "decision", "end"];
 
 function sanitizeDiagramTag(raw: unknown): DiagramTag | null {
@@ -425,6 +437,41 @@ export function sanitizeElements(raw: unknown[]): BoardElement[] {
         questionCount: typeof r.questionCount === "number" ? r.questionCount : 0,
         ...(r.closed === true ? { closed: true } : {}),
       });
+    } else if (r.type === "problem" && typeof r.sessionProblemId === "string" && typeof r.sessionId === "string" && typeof r.width === "number" && typeof r.height === "number") {
+      const m = (r.modes as { blocks?: unknown; code?: unknown } | null) ?? {};
+      out.push({
+        ...base,
+        type: "problem",
+        width: r.width,
+        height: r.height,
+        sessionProblemId: r.sessionProblemId,
+        ...(typeof r.problemId === "string" ? { problemId: r.problemId } : {}),
+        sessionId: r.sessionId,
+        title: typeof r.title === "string" ? r.title : "Soal Blok",
+        modes: { blocks: m.blocks !== false, code: Boolean(m.code) },
+        ...(r.closed === true ? { closed: true } : {}),
+      });
+    } else if (r.type === "image") {
+      if (
+        typeof r.src === "string" &&
+        r.src.startsWith("/api/visual-images/") &&
+        !r.src.includes("..") &&
+        typeof r.width === "number" &&
+        Number.isFinite(r.width) &&
+        r.width > 0 &&
+        typeof r.height === "number" &&
+        Number.isFinite(r.height) &&
+        r.height > 0
+      ) {
+        out.push({
+          ...base,
+          type: "image",
+          width: r.width,
+          height: r.height,
+          src: r.src,
+          ...(typeof r.alt === "string" ? { alt: r.alt.slice(0, 300) } : {}),
+        });
+      }
     } else if (r.type === "text" && typeof r.text === "string") {
       out.push({ ...base, type: "text", text: r.text, fontSize: typeof r.fontSize === "number" ? r.fontSize : DEFAULT_FONT_SIZE });
     }

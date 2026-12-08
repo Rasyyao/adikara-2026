@@ -59,11 +59,61 @@ h1, h2, h3 {
     outline: 2px solid var(--primary);
     outline-offset: 2px;
   }
+
+  /* Tailwind's reset sets `svg { display: block }`, which beats the display="none" attribute Blockly hides its
+     scrollbars with: the closed flyout's scrollbar then stays visible in the middle of the workspace. */
+  svg[display="none"] {
+    display: none;
+  }
 }
 
 /* For inputs inside a wrapper that already shows the focus (its border changes), so the browser box is not drawn twice. */
 .focus-bare:focus-visible {
   outline: none;
+}
+
+/* ---- Block editor: Blockly's own toolbox is 22px rows in the system font. The .injectionDiv prefix outranks the
+   stylesheet Blockly adds at run time. ---- */
+
+.injectionDiv .blocklyToolbox {
+  border-right: 1px solid var(--border);
+  padding: 8px 0;
+}
+
+.injectionDiv .blocklyToolboxCategory {
+  display: flex;
+  align-items: center;
+  height: 44px;
+  margin: 0;
+  padding-right: 16px;
+  cursor: pointer;
+}
+
+.injectionDiv .blocklyToolboxCategory:not(.blocklyToolboxSelected):hover {
+  background-color: var(--primary-tint);
+}
+
+/* only for nested categories, which we do not have; Blockly sets its display inline */
+.injectionDiv .blocklyToolboxCategoryIcon {
+  display: none !important;
+}
+
+.injectionDiv .blocklyToolboxCategoryLabel {
+  padding: 0 0 0 12px;
+  font: 500 16px/1.25 var(--font-sans);
+  cursor: pointer;
+}
+
+@media (max-width: 639px) {
+  .injectionDiv .blocklyToolboxCategory { padding-right: 8px; }
+  .injectionDiv .blocklyToolboxCategoryLabel { padding-left: 8px; font-size: 14px; }
+}
+
+/* The block that is running: a dark outline. Blockly's own highlight bleaches the block until its text is unreadable. */
+.injectionDiv .blocklyHighlighted > .blocklyPath {
+  filter: none;
+  stroke: var(--ink);
+  stroke-width: 4px;
 }
 
 /* ---- Board background: graph-paper grid that drifts slowly -------------------------------- */
@@ -160,21 +210,17 @@ h1, h2, h3 {
   animation: backdrop-in 200ms var(--ease) both;
 }
 
-/* The problem popup: the page dims and the activity rises in front of it, like a whiteboard pushing an activity. */
-.pdialog-backdrop {
-  animation: backdrop-in 200ms var(--ease) both;
-}
-
+/* The problem popup: a full-screen activity that fades in over the page. */
 .pdialog {
-  animation: pdialog-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: pdialog-in 120ms ease-out;
 }
 
 @keyframes pdialog-in {
-  from { opacity: 0; transform: translateY(24px) scale(0.98); }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pdialog-backdrop,
   .pdialog { animation: none; }
 }
 

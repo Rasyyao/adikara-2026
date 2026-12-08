@@ -1,5 +1,4 @@
 import {
-  AlertCircle,
   AlertTriangle,
   ArrowRight,
   BookOpenCheck,
@@ -10,8 +9,6 @@ import {
   GraduationCap,
   Inbox,
   Lock,
-  Sparkles,
-  Users,
 } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -69,12 +66,22 @@ export function RateChip({ rate, label }: { rate: number | null; label?: string 
   );
 }
 
-export function RateBar({ rate, className = "h-2" }: { rate: number | null; className?: string }) {
+export function RateBar({
+  rate,
+  tone,
+  className = "h-2",
+}: {
+  rate: number | null;
+  tone?: Tone;
+  className?: string;
+}) {
+  const barTone = tone ?? toneOf(rate);
+  const width = rate === null ? 0 : Math.min(100, Math.max(4, Math.round(rate * 100)));
   return (
     <span className={`block overflow-hidden rounded-full bg-bg ${className}`} aria-hidden="true">
       <span
-        className={`block h-full rounded-full transition-all duration-300 ${TONE_BAR[toneOf(rate)]}`}
-        style={{ width: `${Math.max(rate === null ? 0 : 4, Math.round((rate ?? 0) * 100))}%` }}
+        className={`block h-full rounded-full transition-all duration-300 ${TONE_BAR[barTone]}`}
+        style={{ width: `${width}%` }}
       />
     </span>
   );
@@ -131,75 +138,9 @@ export function EmptyNote({ children }: { children: ReactNode }) {
   );
 }
 
-/** The questions most of the class got wrong, with the wrong option that drew them: where to re-teach first. Max 5 items & simplified. */
-export function HardestQuestions({ items }: { items: TeacherInsights["hardest_questions"] }) {
-  const displayItems = items.slice(0, 5);
+export { HardestQuestions } from "./hardest-questions";
 
-  return (
-    <InsightCard
-      title="Soal Paling Banyak Salah"
-      hint="5 soal dengan tingkat salah paham tertinggi dari seluruh kuis."
-      icon={<AlertTriangle size={18} strokeWidth={2} className="text-rose-600" aria-hidden="true" />}
-    >
-      {displayItems.length === 0 ? (
-        <EmptyNote>Belum ada soal yang salah dijawab. Hasil analisis muncul setelah kuis dinilai.</EmptyNote>
-      ) : (
-        <ol className="divide-y divide-border/60">
-          {displayItems.map((q, i) => {
-            const wrongPct = q.answered > 0 ? Math.round((q.wrong / q.answered) * 100) : 0;
-            return (
-              <li key={`${q.quiz_id}:${q.question_id}`} className="p-3.5 transition-colors hover:bg-bg/40 sm:p-4">
-                <div className="flex items-start gap-3">
-                  <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-rose-100 font-heading text-caption font-bold text-rose-700">
-                    #{i + 1}
-                  </span>
-
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center justify-between gap-1.5">
-                      <span className="truncate rounded-md bg-bg px-2 py-0.5 text-caption font-medium text-muted">
-                        {q.topic} · {q.quiz_title}
-                      </span>
-                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-caption font-semibold text-rose-700">
-                        {wrongPct}% Salah ({q.wrong}/{q.answered})
-                      </span>
-                    </div>
-
-                    <p className="mt-1.5 text-small font-semibold leading-snug text-ink">{q.question}</p>
-
-                    {/* Simplified inline comparison */}
-                    <div className="mt-2 flex flex-wrap items-center gap-2 text-caption">
-                      <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-medium text-emerald-800">
-                        <CheckCircle2 size={12} strokeWidth={2.2} className="text-emerald-600" aria-hidden="true" />
-                        Kunci: {q.answer}
-                        {q.answer_text ? ` (${q.answer_text})` : ""}
-                      </span>
-
-                      {q.top_wrong && (
-                        <span className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 font-medium text-rose-800">
-                          <AlertCircle size={12} strokeWidth={2.2} className="text-rose-600" aria-hidden="true" />
-                          Terkecoh: {q.top_wrong.key} ({q.top_wrong.count} siswa)
-                        </span>
-                      )}
-                    </div>
-
-                    {q.missed_by.length > 0 && (
-                      <p className="mt-1.5 truncate text-caption text-muted" title={q.missed_by.join(", ")}>
-                        <span className="font-medium text-ink">Perlu dibimbing:</span> {q.missed_by.slice(0, 3).join(", ")}
-                        {q.missed_by.length > 3 ? ` (+${q.missed_by.length - 3})` : ""}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              </li>
-            );
-          })}
-        </ol>
-      )}
-    </InsightCard>
-  );
-}
-
-/** Parts of the material, weakest first: what each question came from. Max 5 items & simplified. */
+/** Parts of the material, weakest first: what each question came from. Max 5 items. */
 export function WeakTopics({ items }: { items: TeacherInsights["topics"] }) {
   const displayItems = items.slice(0, 5);
 
@@ -212,40 +153,42 @@ export function WeakTopics({ items }: { items: TeacherInsights["topics"] }) {
       {displayItems.length === 0 ? (
         <EmptyNote>Belum ada kuis yang dinilai untuk analisis topik materi.</EmptyNote>
       ) : (
-        <div className="divide-y divide-border/60">
-          {displayItems.map((t, idx) => (
-            <div key={t.topic} className="p-3 transition-colors hover:bg-bg/40 sm:px-5 sm:py-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-heading text-caption font-bold text-muted">#{idx + 1}</span>
-                    <p className="truncate text-small font-semibold text-ink" title={t.topic}>
-                      {t.topic}
+        <ul className="divide-y divide-border/60">
+          {displayItems.map((t, idx) => {
+            const title = t.label?.trim() || t.topic;
+            return (
+              <li key={t.topic} className="px-5 py-4 sm:px-6">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-baseline gap-2">
+                      <span className="font-heading text-caption font-bold text-muted">#{idx + 1}</span>
+                      <p className="text-small font-semibold text-ink">{title}</p>
+                    </div>
+                    <p className="mt-1 text-caption text-muted">
+                      {t.questions} soal · {t.answered} jawaban ({t.wrong} salah)
+                      {t.struggling_students > 0 && (
+                        <span className="font-semibold text-rose-700">
+                          {" "}· {t.struggling_students} siswa perlu bimbingan
+                        </span>
+                      )}
                     </p>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-2">
+                    <RateChip rate={t.correct_rate} />
+                    <span className="font-heading text-small font-bold tabular-nums text-ink">
+                      {pct(t.correct_rate)}
+                    </span>
                   </div>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-2">
-                  <RateChip rate={t.correct_rate} />
-                  <span className="font-heading text-small font-bold tabular-nums text-ink">{pct(t.correct_rate)}</span>
+                <div className="mt-3">
+                  <RateBar rate={t.correct_rate} className="h-2" />
                 </div>
-              </div>
-
-              <div className="mt-2">
-                <RateBar rate={t.correct_rate} className="h-1.5" />
-              </div>
-
-              <div className="mt-1.5 flex items-center justify-between text-caption text-muted">
-                <span>
-                  {t.questions} soal · {t.answered} jawaban ({t.wrong} salah)
-                </span>
-                {t.struggling_students > 0 && (
-                  <span className="font-medium text-rose-700">{t.struggling_students} siswa perlu bimbingan</span>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
+              </li>
+            );
+          })}
+        </ul>
       )}
     </InsightCard>
   );

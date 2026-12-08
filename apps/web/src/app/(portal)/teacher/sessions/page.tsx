@@ -70,22 +70,21 @@ function ClassReport({ data }: { data: ClassInsights }) {
 
       <AiFeedback key={data.class.id} classId={data.class.id} initial={data.report} hasResults={t.submissions > 0} />
 
-      <div className="grid gap-6 xl:grid-cols-[2fr_1fr]">
-        <InsightCard
-          title="Partisipasi per Sesi"
-          hint="Persentase siswa kelas ini yang bergabung di tiap sesi. Arahkan kursor ke batang untuk rincian."
-          icon={<Activity size={18} strokeWidth={2} aria-hidden="true" />}
-        >
-          {points.length === 0 ? <EmptyNote>Belum ada sesi yang dimulai di kelas ini.</EmptyNote> : <ParticipationChart points={points} />}
-        </InsightCard>
-        <RecentQuizzes items={data.quizzes} />
-      </div>
+      <InsightCard
+        title="Partisipasi per Sesi"
+        hint="Persentase siswa kelas ini yang bergabung di tiap sesi. Arahkan kursor ke batang untuk rincian."
+        icon={<Activity size={18} strokeWidth={2} aria-hidden="true" />}
+      >
+        {points.length === 0 ? <EmptyNote>Belum ada sesi yang dimulai di kelas ini.</EmptyNote> : <ParticipationChart points={points} />}
+      </InsightCard>
 
       <AttendanceMatrix attendance={data.attendance} />
 
+      <HardestQuestions items={data.hardest_questions} />
+
       <div className="grid items-start gap-6 xl:grid-cols-2">
-        <HardestQuestions items={data.hardest_questions} />
         <WeakTopics items={data.topics} />
+        <RecentQuizzes items={data.quizzes} />
       </div>
 
       <StudentsPanel students={data.students} />

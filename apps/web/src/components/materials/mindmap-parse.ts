@@ -13,7 +13,7 @@ function isVisualPayload(p: Record<string, unknown>, fenceLang?: string): boolea
   if (fenceLang?.toLowerCase() === "mindmap") return false;
   if (typeof p.type === "string") {
     if (/^mindmap$/i.test(p.type)) return false;
-    if (/^(flow|flowchart|diagram|timeline|comparison|compare|trace|simulation|simulasi|code)$/i.test(p.type)) {
+    if (/^(flow|flowchart|diagram|timeline|comparison|compare|perbandingan|concept|konsep|analogy|analogi|cards|trace|simulation|simulasi|code)$/i.test(p.type)) {
       return true;
     }
   }

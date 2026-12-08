@@ -1,9 +1,26 @@
-import { BLOCK_KINDS, IDENTIFIER, LIMITS, readArrangement, readCodeTask, type BlockKind, type Challenge, type CodeTask, type CodeTest, type Json, type PuzzleBlock, type PuzzleNode } from "../../../lib/block-puzzle.js";
+import { TOOLBOX_GROUPS, type ToolboxGroup } from "../../../lib/block-program/index.js";
+import {
+  BLOCK_KINDS,
+  DEFAULT_TOOLBOX,
+  IDENTIFIER,
+  LIMITS,
+  readArrangement,
+  readCodeTask,
+  type BlockKind,
+  type Challenge,
+  type CodeTask,
+  type CodeTest,
+  type Json,
+  type PuzzleBlock,
+  type PuzzleNode,
+} from "../../../lib/block-puzzle.js";
 import { asRecord, validationError, type Fields } from "../shared/common.js";
+import { parseBlockWorkspace } from "../shared/session-problem.js";
 
 const BLOCK_ID = /^[A-Za-z0-9_-]{1,32}$/;
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+const TOOLBOX_SET: ReadonlySet<string> = new Set(TOOLBOX_GROUPS);
 
 function plainText(value: unknown, max: number, field: string, fields: Fields, required = false): string {
   if (value === undefined || value === null) {
@@ -63,7 +80,7 @@ function parseCode(raw: unknown, fields: Fields): CodeTask | null {
   }
   const rawTests = Array.isArray(c.tests) ? c.tests : null;
   if (!rawTests || rawTests.length > LIMITS.tests) fields["challenge.code.tests"] = `must be a list of at most ${LIMITS.tests} tests`;
-  const tests = (rawTests ?? []).flatMap((t, i): CodeTest[] => {
+  const tests = (rawTests ?? []).flatMap((t, i): (Omit<CodeTest, "example"> & { example?: boolean })[] => {
     const r = typeof t === "object" && t !== null ? (t as Record<string, unknown>) : {};
     const ok = Array.isArray(r.args) && "expected" in r && JSON.stringify(r.args).length <= LIMITS.testJson && JSON.stringify(r.expected ?? null).length <= LIMITS.testJson;
     if (!ok) {
@@ -71,12 +88,49 @@ function parseCode(raw: unknown, fields: Fields): CodeTask | null {
       return [];
     }
     if (Array.isArray(r.args) && r.args.length !== params.length) fields[`challenge.code.tests[${i}].args`] = `must give ${params.length} argument(s)`;
-    return [{ args: r.args as Json[], expected: (r.expected ?? null) as Json }];
+    if (r.example !== undefined && typeof r.example !== "boolean") {
+      fields[`challenge.code.tests[${i}].example`] = "must be true or false";
+    }
+    return [{ args: r.args as Json[], expected: (r.expected ?? null) as Json, ...(typeof r.example === "boolean" ? { example: r.example } : {}) }];
   });
   // JSON keeps only JSON values; anything else (functions, undefined) is dropped by the round trip
   const task = readCodeTask({ fn, params, tests, starter: codeText(c.starter, "challenge.code.starter", fields), reference: codeText(c.reference, "challenge.code.reference", fields) });
   if (task && task.tests.length !== tests.length) fields["challenge.code.tests"] = "must hold JSON values only";
   return task;
+}
+
+function parseToolbox(raw: unknown, fields: Fields): ToolboxGroup[] {
+  if (raw === undefined) return [...DEFAULT_TOOLBOX];
+  if (!Array.isArray(raw)) {
+    fields["challenge.toolbox"] = `must be a list of: ${TOOLBOX_GROUPS.join(", ")}`;
+    return [...DEFAULT_TOOLBOX];
+  }
+  const seen = new Set<ToolboxGroup>();
+  const result: ToolboxGroup[] = [];
+  let invalid = false;
+  for (const item of raw) {
+    if (typeof item !== "string" || !TOOLBOX_SET.has(item)) {
+      invalid = true;
+    } else if (!seen.has(item as ToolboxGroup)) {
+      seen.add(item as ToolboxGroup);
+      result.push(item as ToolboxGroup);
+    }
+  }
+  if (invalid) fields["challenge.toolbox"] = `must only contain: ${TOOLBOX_GROUPS.join(", ")}`;
+  return result;
+}
+
+function parseBlockKey(raw: unknown, fields: Fields): unknown | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    fields["challenge.blockKey"] = "must be an object or null";
+    return null;
+  }
+  if (JSON.stringify(raw).length > LIMITS.workspaceJson) {
+    fields["challenge.blockKey"] = `must be at most ${LIMITS.workspaceJson} characters`;
+    return null;
+  }
+  return raw;
 }
 
 function parseChallenge(raw: unknown, fields: Fields): Challenge {
@@ -85,13 +139,20 @@ function parseChallenge(raw: unknown, fields: Fields): Challenge {
   const c = s ?? {};
   const prompt = plainText(c.prompt, LIMITS.prompt, "challenge.prompt", fields);
   const hint = plainText(c.hint, LIMITS.prompt, "challenge.hint", fields);
-  if (typeof c.ordered !== "boolean") fields["challenge.ordered"] = "must be true or false";
-  const blocks = parseBlocks(c.blocks ?? [], fields);
+  const toolbox = parseToolbox(c.toolbox, fields);
+  const blockKey = parseBlockKey(c.blockKey, fields);
+  if (c.allowCode !== undefined && typeof c.allowCode !== "boolean") fields["challenge.allowCode"] = "must be true or false";
+  const allowCode = c.allowCode === true;
+  if (c.ordered !== undefined && typeof c.ordered !== "boolean") fields["challenge.ordered"] = "must be true or false";
+  const ordered = c.ordered === undefined ? true : c.ordered === true;
+  const blocks = c.blocks === undefined ? [] : parseBlocks(c.blocks, fields);
   let solution: PuzzleNode[] = [];
-  const read = readArrangement(c.solution ?? [], blocks);
-  if ("error" in read) fields["challenge.solution"] = read.error;
-  else solution = read.nodes;
-  return { prompt, hint, ordered: c.ordered === true, blocks, solution, code: parseCode(c.code, fields) };
+  if (c.solution !== undefined) {
+    const read = readArrangement(c.solution, blocks);
+    if ("error" in read) fields["challenge.solution"] = read.error;
+    else solution = read.nodes;
+  }
+  return { prompt, hint, toolbox, blockKey, allowCode, ordered, blocks, solution, code: parseCode(c.code, fields) };
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -171,9 +232,5 @@ export function parseProblemStatus(body: unknown): "draft" | "ready" {
   return status;
 }
 
-/** A block arrangement to grade; the blocks are checked against the problem in the service. */
-export function parseCheck(body: unknown): { answer: unknown } {
-  const record = asRecord(body);
-  if (!Array.isArray(record.answer)) throw validationError({ answer: "must be a list of { block, children? }" });
-  return { answer: record.answer };
-}
+/** A Blockly workspace to grade as a teacher preview ("Coba sebagai siswa"). */
+export const parseCheck = parseBlockWorkspace;

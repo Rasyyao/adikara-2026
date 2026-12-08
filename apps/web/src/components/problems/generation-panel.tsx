@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, ArrowLeft, Pencil, RotateCcw, Sparkles } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Loader2, Pencil, RotateCcw } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -56,32 +56,25 @@ export function GenerationPanel({ problem }: { problem: Problem }) {
       </Link>
       <section className="mx-auto flex w-full max-w-2xl flex-col gap-5 rounded-lg bg-surface p-6 sm:p-8" aria-live="polite" aria-busy={pending || undefined}>
         <span className={`flex size-12 items-center justify-center rounded-full ${pending ? "bg-primary-tint text-primary" : "bg-danger/10 text-danger"}`}>
-          {pending ? <Sparkles size={24} strokeWidth={1.75} className="animate-pulse motion-reduce:animate-none" aria-hidden="true" /> : <AlertTriangle size={24} strokeWidth={1.75} aria-hidden="true" />}
+          {pending ? <Loader2 size={24} strokeWidth={1.75} className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <AlertTriangle size={24} strokeWidth={1.75} aria-hidden="true" />}
         </span>
         <div>
-          <h1 className="text-h1 font-semibold text-ink">{pending ? "AI sedang menyusun soal" : "Soal belum berhasil dibuat"}</h1>
+          <h1 className="text-h1 font-semibold text-ink">{pending ? "AI sedang membuat soal…" : "Soal belum berhasil dibuat"}</h1>
           <p className="mt-1 text-body text-muted">
             {pending
-              ? `Membaca materi “${problem.material?.title ?? ""}” lalu menulis cerita masalah, kunci blok, dan tugas JavaScript-nya${problem.ai_focus ? `, dengan fokus ${problem.ai_focus}` : ""}. Biasanya selesai dalam 1 menit; halaman ini terbuka sendiri saat selesai, dan Anda boleh meninggalkannya.`
+              ? "Biasanya 30–60 detik. Halaman ini terbuka otomatis saat selesai, dan Anda boleh meninggalkannya."
               : problem.generation_error ?? "Terjadi kesalahan saat membuat soal."}
           </p>
         </div>
 
         {pending ? (
-          <>
-            <ol className="grid gap-2 sm:grid-cols-2">
-              {["Cerita masalah", "Kunci blok", "Tugas JavaScript", "Kasus uji"].map((label, i) => (
-                <li key={label} className="flex items-center gap-3 rounded-md border border-border px-3 py-2">
-                  <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-bg text-caption font-semibold text-muted">{i + 1}</span>
-                  <span className="min-w-0">
-                    <span className="block text-small font-semibold text-ink">{label}</span>
-                    <span className="block h-2 w-24 animate-pulse rounded-full bg-bg motion-reduce:animate-none" aria-hidden="true" />
-                  </span>
-                </li>
-              ))}
-            </ol>
-            <p className="text-caption text-muted">Sudah {seconds} detik.</p>
-          </>
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-bg px-4 py-3">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-small font-semibold text-ink">{problem.material ? `Materi: ${problem.material.title}` : "Menyusun draf Soal Blok"}</p>
+              {problem.ai_focus && <p className="mt-0.5 text-caption text-muted">Fokus: {problem.ai_focus}</p>}
+            </div>
+            <span className="shrink-0 rounded-full bg-primary-tint px-3 py-1 text-caption font-semibold tabular-nums text-primary">{seconds} detik</span>
+          </div>
         ) : (
           <form
             className="flex flex-col gap-4"

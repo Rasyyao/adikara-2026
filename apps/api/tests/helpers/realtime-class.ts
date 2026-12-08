@@ -165,19 +165,57 @@ const QUIZ = {
   ],
 };
 
+/** A Soal Blok v2: build `maju(n)` returning n * 2; one example test is shown, one stays hidden. */
 const CHALLENGE = {
-  prompt: "Susun program robot.",
-  hint: "Ulangi langkahnya.",
-  ordered: true,
-  blocks: [
-    { id: "a", kind: "event", text: "ketika mulai" },
-    { id: "b", kind: "loop", text: "ulangi 2 kali" },
-    { id: "c", kind: "action", text: "maju" },
-    { id: "d", kind: "action", text: "lompat" },
-  ],
-  solution: [{ block: "a" }, { block: "b", children: [{ block: "c" }] }],
-  code: null,
+  prompt: "Diberikan jumlah langkah n, kembalikan jarak tempuh robot (2 kotak per langkah).",
+  hint: "Kalikan langkahnya.",
+  code: {
+    fn: "maju",
+    params: ["n"],
+    starter: "function maju(n) {\n  \n}\n",
+    reference: "function maju(n) {\n  return n * 2;\n}\n",
+    tests: [
+      { args: [1], expected: 2, example: true },
+      { args: [3], expected: 6, example: false },
+    ],
+  },
+  toolbox: ["variabel", "matematika"],
+  blockKey: null,
+  allowCode: false,
 };
+
+/** The student's Blockly workspace for `maju(n)`: returns n * 2 (right) or n + 2 (wrong). */
+function majuWorkspace(op: "MUL" | "ADD") {
+  return {
+    blocks: {
+      languageVersion: 0,
+      blocks: [
+        {
+          type: "nc_function", id: "fn", x: 20, y: 20, extraState: { fn: "maju", params: ["n"] },
+          inputs: {
+            BODY: {
+              block: {
+                type: "nc_return", id: "ret",
+                inputs: {
+                  VALUE: {
+                    block: {
+                      type: "nc_arith", id: "op", fields: { OP: op },
+                      inputs: {
+                        A: { block: { type: "nc_get", id: "get", fields: { VAR: { id: "v_n" } } } },
+                        B: { block: { type: "nc_number", id: "two", fields: { NUM: 2 } } },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      ],
+    },
+    variables: [{ name: "n", id: "v_n" }],
+  };
+}
 
 const rect = (id: string, x = 0) => ({ id, type: "rectangle", x, y: 0, width: 10, height: 10 });
 
@@ -311,11 +349,11 @@ export async function runClassPeriod(server: Server, opts: { teacher: Person; st
     for (const st of studentStreams) record("problem sent → student", (await st.find((e) => e.type === "problem_opened")).at - sent.sentAt);
 
     const checks = await Promise.all(
-      students.map((s, i) => server.call("POST", api(`/sessions/${id}/problems/${sentId}/check`), s.headers, { answer: i % 2 === 0 ? CHALLENGE.solution : [{ block: "d" }] })),
+      students.map((s, i) => server.call("POST", api(`/sessions/${id}/problems/${sentId}/check`), s.headers, { workspace: majuWorkspace(i % 2 === 0 ? "MUL" : "ADD") })),
     );
     for (const [i, s] of students.entries()) {
       expect(checks[i].status, JSON.stringify(checks[i].body)).toBe(200);
-      expect(checks[i].body.grade.correct).toBe(i % 2 === 0);
+      expect(checks[i].body.result.solved).toBe(i % 2 === 0);
       const event = await teacherStream.find((e) => e.type === "problem_progress" && e.data.student_id === s.id);
       record("student checks → teacher progress", event.at - checks[i].sentAt);
       expect(event.data.solved).toBe(i % 2 === 0);

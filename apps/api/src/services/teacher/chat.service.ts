@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { ChatModelId } from "../../config/chat-models.js";
 import { AppError } from "../../http/errors.js";
 import type { ValidFile } from "../../http/validators/teacher/chat.js";
 import type { ObjectStorage } from "../../lib/storage.js";
@@ -33,7 +34,7 @@ export interface TeacherChatService {
   send(
     auth: AuthContext,
     chatId: string,
-    input: { text: string; file: ValidFile | null },
+    input: { text: string; file: ValidFile | null; model?: ChatModelId | null },
   ): Promise<{ message: MessageView; material: MaterialView | null; reply_pending: true }>;
 }
 
@@ -111,7 +112,7 @@ export function createTeacherChatService(repository: TeacherChatRepository, stor
       return { title: row.title, fileType: row.fileType, body };
     },
 
-    async send(auth, chatId, { text, file }) {
+    async send(auth, chatId, { text, file, model }) {
       const chat = await ownChat(auth, chatId);
 
       let key: string | null = null;
@@ -129,6 +130,7 @@ export function createTeacherChatService(repository: TeacherChatRepository, stor
             file && key
               ? { teacherId: chat.teacherId, title: file.title, filePath: key, fileType: file.extension.slice(1) }
               : undefined,
+          model: model ?? null,
         });
         return { message: toMessageView(saved.message), material: saved.material ? toMaterialView(saved.material) : null, reply_pending: true };
       } catch (err) {

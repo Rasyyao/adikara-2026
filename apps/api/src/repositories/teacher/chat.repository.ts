@@ -124,7 +124,7 @@ export function createTeacherChatRepository(prisma: PrismaClient): TeacherChatRe
       return count > 0;
     },
 
-    async addMessage({ chatId, content, material }) {
+    async addMessage({ chatId, content, material, model }) {
       const result = await prisma.$transaction(async (tx) => {
         const message = await tx.chatMessage.create({ data: { chatId, role: "USER", content } });
         let saved: MaterialDb | null = null;
@@ -134,7 +134,12 @@ export function createTeacherChatRepository(prisma: PrismaClient): TeacherChatRe
           // no ordering is needed between the two jobs: the worker holds the reply back until the chat's files are read
           await tx.job.create({ data: { type: "EXTRACT", payload: { materialId: saved.id } } });
         }
-        await tx.job.create({ data: { type: "CHAT_REPLY", payload: { chatId, messageId: message.id } } });
+        await tx.job.create({
+          data: {
+            type: "CHAT_REPLY",
+            payload: { chatId, messageId: message.id, ...(model ? { model } : {}) },
+          },
+        });
         return { message, saved };
       });
       // after the commit: a NOTIFY sent earlier would wake the worker before the rows are visible

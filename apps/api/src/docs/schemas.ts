@@ -1,3 +1,4 @@
+import { CHAT_MODELS } from "../config/chat-models.js";
 import type { SchemaObject } from "../routes/types.js";
 
 export const ref = (name: keyof typeof schemas): SchemaObject => ({ $ref: `#/components/schemas/${name}` });
@@ -485,12 +486,28 @@ export const schemas = {
       reply_pending: { type: "boolean", description: "True while the AI is still writing a reply: keep polling." },
     },
   },
+  ChatModelView: {
+    type: "object",
+    required: ["id", "label", "description", "default"],
+    properties: {
+      id: { type: "string", enum: CHAT_MODELS.map((m) => m.id) },
+      label: { type: "string" },
+      description: { type: "string" },
+      default: { type: "boolean" },
+    },
+  },
+  ChatModelList: {
+    type: "object",
+    required: ["models"],
+    properties: { models: { type: "array", items: { $ref: "#/components/schemas/ChatModelView" } } },
+  },
   SendMessageRequest: {
     type: "object",
     required: ["text"],
     properties: {
       text: { type: "string", minLength: 1, maxLength: 4000 },
       file: { type: "string", format: "binary", description: "Optional. PDF, DOCX or PPTX, up to the upload limit (20 MB by default)." },
+      model: { type: "string", enum: CHAT_MODELS.map((m) => m.id), description: "Optional. AI model id for the reply." },
     },
   },
   SendMessageResult: {

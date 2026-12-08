@@ -59,7 +59,7 @@ export function teacherSessionProblemRoutes(service: SessionProblemService): Rou
         summary: "Who solved a problem, and how",
         description:
           "`summary` (joined, opened, solved, solved with blocks / code) and one row per student in the session: `solved`, `working` or `waiting` " +
-          "(not opened yet), with how they solved it, block checks, code runs, tests passed and their last code.",
+          "(not opened yet), with how they solved it, block checks, `last_check` (`{ passed, total }` or null), code runs, tests passed and their last code.",
         responses: { 200: { description: "The results", schema: { type: "object" } }, 404: NOT_FOUND },
       },
     },

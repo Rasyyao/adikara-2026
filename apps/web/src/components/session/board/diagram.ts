@@ -58,7 +58,8 @@ function flowGraphOf(parts: BoardElement[]) {
   const edges: FlowEdge[] = [];
   for (const e of parts) {
     const t = e.diagram!;
-    if (t.deco || e.type !== "arrow" || !t.from || !t.to || !nodeEls.has(t.from) || !nodeEls.has(t.to)) continue;
+    // a merge into a join is drawn as plain lines into one junction plus a single arrow; both carry the edge they draw
+    if (t.deco || (e.type !== "arrow" && e.type !== "line") || !t.from || !t.to || !nodeEls.has(t.from) || !nodeEls.has(t.to)) continue;
     const edge: FlowEdge = { from: t.from, to: t.to, label: t.label ?? null };
     edges.push(edge);
     edgeEls.set(edge, e);
@@ -88,8 +89,8 @@ function flowStepsOf(parts: BoardElement[]): DiagramStep[] {
   });
 }
 
-/** A timeline, a comparison or a code simulation: its parts in the order they were laid out. */
-function orderedStepsOf(parts: BoardElement[], kind: "timeline" | "comparison" | "trace"): DiagramStep[] {
+/** A timeline, a comparison, a concept analogy or a code simulation: its parts in the order they were laid out. */
+function orderedStepsOf(parts: BoardElement[], kind: "timeline" | "comparison" | "concept" | "trace"): DiagramStep[] {
   const byStep = new Map<number, BoardElement[]>();
   for (const e of parts) {
     const s = e.diagram!.step;
@@ -127,8 +128,18 @@ function orderedStepsOf(parts: BoardElement[], kind: "timeline" | "comparison" |
         column += 1;
         point = 0;
       } else point += 1;
-      const kindLabel = kind === "timeline" ? `Tahap ${main.diagram!.step}` : head ? `Kolom ${column}` : `Poin ${point}`;
-      const hint = main.diagram!.hint ?? (kind === "comparison" ? (head ? "Kelompok yang dibandingkan." : "Ciri dari kelompok di atasnya.") : null);
+      const kindLabel = kind === "timeline" ? `Tahap ${main.diagram!.step}` : head ? (kind === "concept" ? `Bagian Konsep ${column}` : `Kolom ${column}`) : `Poin ${point}`;
+      const hint =
+        main.diagram!.hint ??
+        (kind === "comparison"
+          ? head
+            ? "Kelompok yang dibandingkan."
+            : "Ciri atau perbedaan dari kelompok di atasnya."
+          : kind === "concept"
+            ? head
+              ? "Bagian utama dari analogi konsep ini."
+              : "Penjelasan konsep berdasarkan analogi sehari-hari."
+            : null);
       return [{ ids: els.map((e) => e.id), focus: [main.id], edge: null, title: labelOf(main), kindLabel, branch: null, hint, node: null, via: null }];
     });
 }
@@ -137,7 +148,7 @@ function orderedStepsOf(parts: BoardElement[], kind: "timeline" | "comparison" |
 export function diagramSteps(elements: BoardElement[], diagramId: string): DiagramStep[] {
   const parts = elements.filter((e) => e.diagram?.id === diagramId);
   const kind = parts[0]?.diagram?.kind;
-  if (!kind) return [];
+  if (!kind || kind === "illustration") return [];
   const steps = kind === "flow" ? flowStepsOf(parts) : orderedStepsOf(parts, kind);
   return steps.length > 1 ? steps : [];
 }
@@ -170,6 +181,31 @@ export function diagramPseudocode(elements: BoardElement[], diagramId: string): 
   if (parts[0]?.diagram?.kind !== "flow") return [];
   const { nodes, edges } = flowGraphOf(parts);
   return pseudocodeOf({ nodes, edges });
+}
+
+/** A flow diagram's nodes and arrows as they are on the board; null for any other kind of diagram. */
+export function diagramFlow(elements: BoardElement[], diagramId: string): { nodes: FlowNode[]; edges: FlowEdge[] } | null {
+  const parts = elements.filter((e) => e.diagram?.id === diagramId);
+  if (parts[0]?.diagram?.kind !== "flow") return null;
+  const { nodes, edges } = flowGraphOf(parts);
+  return nodes.length ? { nodes, edges } : null;
+}
+
+/** The real code of a diagram if available (attached to flow elements or from a trace program). */
+export function diagramCode(elements: BoardElement[], diagramId: string): string | null {
+  const parts = elements.filter((e) => e.diagram?.id === diagramId);
+  const codeTag = parts.find((e) => e.diagram?.code)?.diagram?.code;
+  if (codeTag) return codeTag;
+  if (parts[0]?.diagram?.kind === "trace") {
+    const program = parts.find((e) => e.type === "text" && e.diagram?.node === "program");
+    if (program && program.type === "text") {
+      return program.text
+        .split("\n")
+        .map((line) => line.replace(/^\s*\d+\s+/, ""))
+        .join("\n");
+    }
+  }
+  return null;
 }
 
 /** A part of a diagram the next or previous arrow leads to, as the popup lists it. */

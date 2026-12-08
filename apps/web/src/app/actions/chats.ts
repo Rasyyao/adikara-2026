@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { ApiError } from "@/lib/api/errors";
 import { teacherChatsApi } from "@/lib/api/endpoints";
-import type { ChatView, MaterialView, MessageView } from "@/lib/api/types";
+import type { ChatModelOption, ChatView, MaterialView, MessageView } from "@/lib/api/types";
 import { requireActionToken } from "@/lib/auth/dal";
 import { isUuid } from "@/lib/validation/auth";
 import type { ActionResult } from "./sessions";
@@ -25,6 +25,7 @@ function describeChatError(error: unknown): string {
         const details = error.details;
         if (typeof details.file === "string") return `Berkas tidak valid: ${details.file}`;
         if (typeof details.text === "string") return `Pesan tidak valid: ${details.text}`;
+        if (typeof details.model === "string") return `Model AI tidak valid: ${details.model}`;
         return "Isian pesan atau berkas belum sesuai.";
       }
       case "unauthorized":
@@ -34,6 +35,16 @@ function describeChatError(error: unknown): string {
     if (error.status === 429) return "Terlalu banyak permintaan. Tunggu sebentar, lalu coba lagi.";
   }
   return "Terjadi kesalahan di server. Coba lagi sebentar lagi.";
+}
+
+export async function listChatModelsAction(): Promise<ActionResult<{ models: ChatModelOption[] }>> {
+  try {
+    const token = await requireActionToken("staff");
+    const result = await teacherChatsApi.models(token);
+    return { ok: true, models: result.models };
+  } catch (error) {
+    return { ok: false, message: describeChatError(error) };
+  }
 }
 
 export async function sendChatMessageAction(formData: FormData): Promise<
@@ -48,12 +59,14 @@ export async function sendChatMessageAction(formData: FormData): Promise<
   const rawTitle = formData.get("title");
   const rawText = formData.get("text");
   const rawFile = formData.get("file");
+  const rawModel = formData.get("model");
 
   const text = typeof rawText === "string" ? rawText.trim() : "";
   if (!text) return { ok: false, message: "Tulis pesan atau perintah untuk asisten AI." };
 
   const title = typeof rawTitle === "string" && rawTitle.trim().length > 0 ? rawTitle.trim().slice(0, 100) : undefined;
   const file = rawFile instanceof File && rawFile.size > 0 ? rawFile : null;
+  const model = typeof rawModel === "string" && rawModel.trim().length > 0 ? rawModel.trim() : undefined;
 
   try {
     const token = await requireActionToken("staff");
@@ -70,9 +83,10 @@ export async function sendChatMessageAction(formData: FormData): Promise<
       const upstreamForm = new FormData();
       upstreamForm.set("text", text);
       upstreamForm.set("file", file, file.name);
+      if (model) upstreamForm.set("model", model);
       result = await teacherChatsApi.send(token, chat.id, upstreamForm);
     } else {
-      result = await teacherChatsApi.send(token, chat.id, { text });
+      result = await teacherChatsApi.send(token, chat.id, model ? { text, model } : { text });
     }
 
     return {

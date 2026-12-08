@@ -31,6 +31,16 @@ describe("teacher chat service", () => {
       expect(result).toMatchObject({ material: null, reply_pending: true, message: { role: "USER", content: "hai", sources: null } });
       expect(storage.objects.size).toBe(0);
       expect(db.jobs.map((j) => j.type)).toEqual(["CHAT_REPLY"]);
+      expect(db.jobs[0].payload).toEqual({ chatId: chat.id, messageId: result.message.id });
+    });
+
+    it("send with model forwards it to the reply job and omits it when null", async () => {
+      const { chats, chat, db } = await setup();
+      const withModel = await chats.send(TEACHER_AUTH, chat.id, { text: "hai", file: null, model: "google/gemini-3.1-pro-preview" });
+      const withoutModel = await chats.send(TEACHER_AUTH, chat.id, { text: "halo", file: null, model: null });
+      expect(db.jobs[0].payload).toEqual({ chatId: chat.id, messageId: withModel.message.id, model: "google/gemini-3.1-pro-preview" });
+      expect(db.jobs[1].payload).toEqual({ chatId: chat.id, messageId: withoutModel.message.id });
+      expect(db.jobs[1].payload).not.toHaveProperty("model");
     });
 
     it("send with a file: key is materials/<owner>/<uuid>.<ext>, the material row points at it, the file type has no dot", async () => {

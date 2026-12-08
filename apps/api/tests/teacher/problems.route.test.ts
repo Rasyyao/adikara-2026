@@ -1,22 +1,73 @@
 import request from "supertest";
 import { describe, expect, it } from "vitest";
+import { DEFAULT_TOOLBOX, LIMITS } from "../../src/lib/block-puzzle.js";
 import { buildTestApp } from "../helpers/app.js";
 import { ADMIN_AUTH, OTHER_TEACHER_AUTH, TEACHER_AUTH, auth, studentAuth } from "../helpers/sessions.js";
 
 const BASE = "/api/v1/problems";
 
+function makeWorkspace(fn: string, params: string[], op: "MUL" | "ADD" = "MUL", b = 2, broken = false) {
+  return {
+    blocks: {
+      languageVersion: 0,
+      blocks: [
+        {
+          type: "nc_function",
+          id: "fn_1",
+          extraState: { fn, params },
+          inputs: {
+            BODY: {
+              block: broken
+                ? { type: "nc_return", id: "ret_1", inputs: {} }
+                : {
+                    type: "nc_return",
+                    id: "ret_1",
+                    inputs: {
+                      VALUE: {
+                        block: {
+                          type: "nc_arith",
+                          id: "arith_1",
+                          fields: { OP: op },
+                          inputs: {
+                            A: { block: { type: "nc_get", id: "g_1", fields: { VAR: { id: `var_${params[0]}` } } } },
+                            B: {
+                              block:
+                                params.length > 1
+                                  ? { type: "nc_get", id: "g_2", fields: { VAR: { id: `var_${params[1]}` } } }
+                                  : { type: "nc_number", id: "n_1", fields: { NUM: b } },
+                            },
+                          },
+                        },
+                      },
+                    },
+                  },
+            },
+          },
+        },
+      ],
+    },
+    variables: params.map((name) => ({ id: `var_${name}`, name })),
+  };
+}
+
+const CODE = {
+  fn: "luas",
+  params: ["p", "l"],
+  starter: "function luas(p, l) {\n}\n",
+  reference: "function luas(p, l) { return p * l; }",
+  tests: [
+    { args: [2, 3], expected: 6, example: true },
+    { args: [4, 5], expected: 20, example: false },
+  ],
+};
+
 const finished = (challenge: Record<string, unknown>) => ({
   ...challenge,
-  blocks: [
-    { id: "a", kind: "event", text: "ketika mulai" },
-    { id: "b", kind: "loop", text: "ulangi 2 kali" },
-    { id: "c", kind: "action", text: "maju" },
-    { id: "d", kind: "action", text: "lompat" },
-  ],
-  solution: [{ block: "a" }, { block: "b", children: [{ block: "c" }] }],
+  toolbox: ["variabel", "matematika"],
+  blockKey: makeWorkspace("luas", ["p", "l"], "MUL"),
+  allowCode: true,
+  code: CODE,
 });
-
-const CODE = { fn: "luas", params: ["p", "l"], starter: "function luas(p, l) {\n}\n", reference: "function luas(p, l) { return p * l; }", tests: [{ args: [2, 3], expected: 6 }] };
 
 async function draft() {
   const { app } = await buildTestApp();
@@ -29,29 +80,65 @@ describe("teacher problems", () => {
     const { app, problem, status } = await draft();
     expect(status).toBe(201);
     expect(problem.status).toBe("draft");
-    expect(problem.challenge).toMatchObject({ blocks: [], solution: [], code: null });
-    expect(problem.issues).toEqual([{ code: "story_missing" }, { code: "no_mode" }]);
+    expect(problem.challenge).toMatchObject({ toolbox: DEFAULT_TOOLBOX, blockKey: null, allowCode: false, code: null });
+    expect(problem.issues).toEqual([{ code: "story_missing" }, { code: "function_missing" }]);
 
     const list = await request(app).get(BASE).set(auth(TEACHER_AUTH));
     expect(list.body.items).toHaveLength(1);
     expect(list.body.items[0]).toMatchObject({ id: problem.id, issues: 2, answer_blocks: 0, modes: { blocks: false, code: false } });
   });
 
-  it("saves a JavaScript task with its tests, alone or next to blocks", async () => {
+  it("saves toolbox, blockKey, allowCode, and tests[].example, and validates them", async () => {
     const { app, problem } = await draft();
-    const codeOnly = await request(app).put(`${BASE}/${problem.id}`).set(auth(TEACHER_AUTH)).send({ title: "Luas", story: "Hitung luas.", challenge: { ...problem.challenge, code: CODE } });
-    expect(codeOnly.status).toBe(200);
-    expect(codeOnly.body.problem).toMatchObject({ issues: [], challenge: { code: CODE } });
-    const both = await request(app).put(`${BASE}/${problem.id}`).set(auth(TEACHER_AUTH)).send({ title: "Luas", story: "Hitung luas.", challenge: { ...finished(problem.challenge), code: CODE } });
+    const blocksOnly = await request(app)
+      .put(`${BASE}/${problem.id}`)
+      .set(auth(TEACHER_AUTH))
+      .send({ title: "Luas", story: "Hitung luas.", challenge: { ...finished(problem.challenge), allowCode: false } });
+    expect(blocksOnly.status).toBe(200);
+    expect(blocksOnly.body.problem).toMatchObject({
+      issues: [],
+      challenge: { toolbox: ["variabel", "matematika"], allowCode: false, code: CODE },
+    });
+    expect(blocksOnly.body.problem.challenge.blockKey).not.toBeNull();
+    expect((await request(app).get(BASE).set(auth(TEACHER_AUTH))).body.items[0].modes).toEqual({ blocks: true, code: false });
+
+    const withCode = await request(app)
+      .put(`${BASE}/${problem.id}`)
+      .set(auth(TEACHER_AUTH))
+      .send({ title: "Luas", story: "Hitung luas.", challenge: finished(problem.challenge) });
+    expect(withCode.status).toBe(200);
     expect((await request(app).get(BASE).set(auth(TEACHER_AUTH))).body.items[0].modes).toEqual({ blocks: true, code: true });
-    expect(both.body.problem.issues).toEqual([]);
 
     const bad = await request(app)
       .put(`${BASE}/${problem.id}`)
       .set(auth(TEACHER_AUTH))
-      .send({ title: "Luas", challenge: { ...problem.challenge, code: { ...CODE, fn: "1 bad", tests: [{ args: [1], expected: 1 }] } } });
+      .send({
+        title: "Luas",
+        challenge: {
+          ...problem.challenge,
+          toolbox: ["nope"],
+          blockKey: "not-object",
+          allowCode: "yes",
+          code: { ...CODE, fn: "1 bad", tests: [{ args: [1], expected: 1, example: "nah" }] },
+        },
+      });
     expect(bad.status).toBe(400);
-    expect(bad.body.error.details.fields).toMatchObject({ "challenge.code.fn": expect.any(String), "challenge.code.tests[0].args": "must give 2 argument(s)" });
+    expect(bad.body.error.details.fields).toMatchObject({
+      "challenge.toolbox": expect.any(String),
+      "challenge.blockKey": expect.any(String),
+      "challenge.allowCode": expect.any(String),
+      "challenge.code.fn": expect.any(String),
+      "challenge.code.tests[0].args": "must give 2 argument(s)",
+      "challenge.code.tests[0].example": "must be true or false",
+    });
+
+    const hugeKey = { pad: "x".repeat(LIMITS.workspaceJson + 10) };
+    const oversized = await request(app)
+      .put(`${BASE}/${problem.id}`)
+      .set(auth(TEACHER_AUTH))
+      .send({ title: "Luas", challenge: { ...finished(problem.challenge), blockKey: hugeKey } });
+    expect(oversized.status).toBe(400);
+    expect(oversized.body.error.details.fields["challenge.blockKey"]).toMatch(/at most/);
   });
 
   it("saves the challenge, becomes ready once finished, and goes back to draft when an edit breaks it", async () => {
@@ -60,7 +147,7 @@ describe("teacher problems", () => {
     expect(early.status).toBe(409);
     expect(early.body.error.code).toBe("problem_incomplete");
 
-    const body = { title: "Robot ke bendera", story: "Robot harus sampai ke bendera.", challenge: finished(problem.challenge) };
+    const body = { title: "Luas Persegi Panjang", story: "Hitung luas persegi panjang.", challenge: finished(problem.challenge) };
     const saved = await request(app).put(`${BASE}/${problem.id}`).set(auth(TEACHER_AUTH)).send(body);
     expect(saved.status).toBe(200);
     expect(saved.body.problem.issues).toEqual([]);
@@ -68,25 +155,77 @@ describe("teacher problems", () => {
     const ready = await request(app).post(`${BASE}/${problem.id}/status`).set(auth(TEACHER_AUTH)).send({ status: "ready" });
     expect(ready.body.problem.status).toBe("ready");
 
-    const broken = await request(app).put(`${BASE}/${problem.id}`).set(auth(TEACHER_AUTH)).send({ ...body, story: "" });
-    expect(broken.body.problem.status).toBe("draft");
+    // Failing blockKey triggers key_failing and sends problem back to draft
+    const brokenKey = await request(app)
+      .put(`${BASE}/${problem.id}`)
+      .set(auth(TEACHER_AUTH))
+      .send({ ...body, challenge: { ...body.challenge, blockKey: makeWorkspace("luas", ["p", "l"], "ADD") } });
+    expect(brokenKey.body.problem.issues).toEqual([{ code: "key_failing" }]);
+    expect(brokenKey.body.problem.status).toBe("draft");
+
+    // All tests hidden -> examples_missing
+    const noExamples = await request(app)
+      .put(`${BASE}/${problem.id}`)
+      .set(auth(TEACHER_AUTH))
+      .send({
+        ...body,
+        challenge: { ...body.challenge, blockKey: null, code: { ...CODE, tests: CODE.tests.map((t) => ({ ...t, example: false })) } },
+      });
+    expect(noExamples.body.problem.issues).toEqual([{ code: "examples_missing" }]);
   });
 
-  it("refuses an answer key that uses a block twice or nests under a step", async () => {
+  it("grades a preview workspace against all tests without storing anything", async () => {
     const { app, problem } = await draft();
-    const challenge = { ...finished(problem.challenge), solution: [{ block: "c", children: [{ block: "d" }] }] };
-    const res = await request(app).put(`${BASE}/${problem.id}`).set(auth(TEACHER_AUTH)).send({ title: "x", challenge });
-    expect(res.status).toBe(400);
-    expect(res.body.error.details.fields["challenge.solution"]).toMatch(/cannot hold/);
-  });
+    // No tests yet -> 409 mode_unavailable
+    const noMode = await request(app).post(`${BASE}/${problem.id}/check`).set(auth(TEACHER_AUTH)).send({ workspace: makeWorkspace("luas", ["p", "l"]) });
+    expect(noMode.status).toBe(409);
 
-  it("grades blocks the way a student would be graded", async () => {
-    const { app, problem } = await draft();
     await request(app).put(`${BASE}/${problem.id}`).set(auth(TEACHER_AUTH)).send({ title: "x", story: "y", challenge: finished(problem.challenge) });
-    const right = await request(app).post(`${BASE}/${problem.id}/check`).set(auth(TEACHER_AUTH)).send({ answer: [{ block: "a" }, { block: "b", children: [{ block: "c" }] }] });
-    expect(right.body).toMatchObject({ correct: true, missing: 0 });
-    const wrong = await request(app).post(`${BASE}/${problem.id}/check`).set(auth(TEACHER_AUTH)).send({ answer: [{ block: "d" }, { block: "a" }] });
-    expect(wrong.body).toMatchObject({ correct: false, missing: 2, blocks: { a: "right", d: "extra" } });
+
+    // a realistic large program (~20 KB of Blockly JSON) is graded, not refused by the API's default 10 KB body limit
+    const big = makeWorkspace("luas", ["p", "l"], "MUL") as { blocks: { blocks: unknown[] } };
+    big.blocks.blocks.push({ type: "nc_text", id: "stray", x: 400, y: 400, fields: { TEXT: "x".repeat(20_000) } });
+    const large = await request(app).post(`${BASE}/${problem.id}/check`).set(auth(TEACHER_AUTH)).send({ workspace: big });
+    expect(large.status).toBe(200);
+    expect(large.body.solved).toBe(true);
+
+    const right = await request(app).post(`${BASE}/${problem.id}/check`).set(auth(TEACHER_AUTH)).send({ workspace: makeWorkspace("luas", ["p", "l"], "MUL") });
+    expect(right.status).toBe(200);
+    expect(right.body).toEqual({
+      solved: true,
+      errors: [],
+      examples: [{ args: [2, 3], expected: 6, got: "6", pass: true, error: null }],
+      hidden: { passed: 1, total: 1 },
+    });
+
+    const wrong = await request(app).post(`${BASE}/${problem.id}/check`).set(auth(TEACHER_AUTH)).send({ workspace: makeWorkspace("luas", ["p", "l"], "ADD") });
+    expect(wrong.status).toBe(200);
+    expect(wrong.body).toEqual({
+      solved: false,
+      errors: [],
+      examples: [{ args: [2, 3], expected: 6, got: "5", pass: false, error: null }],
+      hidden: { passed: 0, total: 1 },
+    });
+
+    const badWs = await request(app).post(`${BASE}/${problem.id}/check`).set(auth(TEACHER_AUTH)).send({ workspace: makeWorkspace("luas", ["p", "l"], "MUL", 2, true) });
+    expect(badWs.status).toBe(200);
+    expect(badWs.body.solved).toBe(false);
+    expect(badWs.body.errors.length).toBeGreaterThan(0);
+
+    const mismatch = await request(app).post(`${BASE}/${problem.id}/check`).set(auth(TEACHER_AUTH)).send({ workspace: makeWorkspace("salah", ["p", "l"], "MUL") });
+    expect(mismatch.status).toBe(200);
+    expect(mismatch.body.errors).toEqual(["Nama fungsi atau parameter tidak sesuai soal."]);
+
+    const invalid = await request(app).post(`${BASE}/${problem.id}/check`).set(auth(TEACHER_AUTH)).send({ workspace: "nope" });
+    expect(invalid.status).toBe(400);
+    expect(invalid.body.error.details.fields.workspace).toBeDefined();
+
+    const tooBig = await request(app)
+      .post(`${BASE}/${problem.id}/check`)
+      .set(auth(TEACHER_AUTH))
+      .send({ workspace: { pad: "a".repeat(LIMITS.workspaceJson + 1) } });
+    expect(tooBig.status).toBe(400);
+    expect(tooBig.body.error.details.fields.workspace).toBeDefined();
   });
 
   it("copies and deletes", async () => {

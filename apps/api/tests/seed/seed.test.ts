@@ -6,7 +6,7 @@ import { parseEmail, validatePasswordStrength } from "../../src/http/validators/
 import { parseStudentLogin } from "../../src/http/validators/student/auth.js";
 import { DEV_ACCOUNTS, DEV_PASSWORD, readSeedOptions, runSeed } from "../../prisma/seed.js";
 import { DEMO_MATERIALS, DEMO_PROBLEMS } from "../../prisma/seed-problems.js";
-import { gradeArrangement, problemIssues, readChallenge } from "../../src/lib/block-puzzle.js";
+import { modesOf, problemIssues, readChallenge } from "../../src/lib/block-puzzle.js";
 import { realRouteGroups } from "../helpers/route-groups.js";
 
 /** Records upserts in memory; enough to check what the seeder writes without a database. */
@@ -208,9 +208,7 @@ describe("demo block problems", () => {
       return;
     }
     expect(issues).toEqual([]);
-    expect(gradeArrangement(challenge, challenge.solution).correct).toBe(true);
-    const used = JSON.stringify(challenge.solution).match(/"block":"[^"]+"/g)!.length;
-    expect(challenge.blocks.length).toBeGreaterThan(used); // keeps distractors
+    expect(modesOf(challenge).blocks).toBe(true);
     if (challenge.code) {
       // the teacher's reference solution passes every test
       const fn = new Function(`${challenge.code.reference}\nreturn ${challenge.code.fn};`)() as (...args: unknown[]) => unknown;

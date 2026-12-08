@@ -20,6 +20,7 @@ describe("OpenAPI: chats", () => {
   it("documents the five endpoints with {braces}", () => {
     expect(Object.keys(spec.paths).filter((p) => p.startsWith("/chats")).sort()).toEqual([
       "/chats",
+      "/chats/models",
       "/chats/{id}",
       "/chats/{id}/events",
       "/chats/{id}/materials/{materialId}",

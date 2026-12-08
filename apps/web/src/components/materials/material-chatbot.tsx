@@ -37,12 +37,14 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  memo,
   useEffect,
   useId,
   useMemo,
   useRef,
   useState,
   type ChangeEvent,
+  type RefObject,
   type CSSProperties,
   type DragEvent,
   type FormEvent,
@@ -58,12 +60,14 @@ import {
   StatusBadge,
   type AssessmentPayload,
 } from "@/components/materials/assessment-editor";
+import { useChatModel } from "@/components/materials/chat-model";
 import {
   extractMindmapFromContent,
   MindmapBoard,
   replaceMindmapInContent,
   type MindmapPayload,
 } from "@/components/materials/mindmap-canvas";
+import { ModelPicker } from "@/components/materials/model-picker";
 import { extractVisualFromContent, withoutVisualJson } from "@/components/session/board/visual";
 import { plain } from "@/components/session/board/markdown";
 import { answerIn, VisualAskProvider } from "@/components/session/board/visual-ask";
@@ -106,7 +110,7 @@ function formatTimeFromIso(iso?: string): string {
 
 function toFileKind(raw: string): FileKind {
   const upper = raw.toUpperCase();
-  if (upper === "DOCX" || upper === "PPTX") return upper;
+  if (upper === "DOCX" || upper === "PPTX" || upper === "MD") return upper;
   return "PDF";
 }
 
@@ -912,7 +916,7 @@ function SourceViewer({ chatId, source, onClose }: { chatId: string; source: Mat
             <div className="flex h-full items-center justify-center p-8 text-center text-small text-danger">{result.error}</div>
           ) : result?.text ? (
             <div className="h-full overflow-y-auto p-6">
-              {!isPdf && (
+              {!isPdf && source.fileType !== "MD" && (
                 <p className="mb-4 rounded-md border border-border bg-surface px-3 py-2 text-caption text-muted">
                   Pratinjau {source.fileType} belum didukung di browser. Berikut teks yang dibaca AI dari berkas ini; gunakan
                   tombol Unduh untuk membuka berkas aslinya.
@@ -945,8 +949,8 @@ const STARTER_ICONS = [BookOpen, ClipboardList, Lightbulb, CircleHelp];
 const STARTERS = [
   {
     Icon: Workflow,
-    title: "Gambarkan alur materi jadi diagram",
-    description: "Diagram langkah demi langkah yang bisa diklik dan dijelaskan AI",
+    title: "Visualisasikan konsep dengan analogi",
+    description: "Kartu konsep dengan analogi manusia, perbandingan perbedaan, atau diagram interaktif",
     prompt: visualPrompt("materi ini"),
   },
   {
@@ -961,7 +965,7 @@ const STARTERS = [
 /** One-click requests above the message box, for a teacher who does not know what to type. */
 const QUICK_ACTIONS = [
   { id: "summary", label: "Ringkas materi", Icon: BookOpen },
-  { id: "flow", label: "Buat diagram alur", Icon: Workflow },
+  { id: "flow", label: "Buat visualisasi", Icon: Workflow },
   { id: "trace", label: "Simulasi kode", Icon: Code2 },
   { id: "mindmap", label: "Buat mindmap", Icon: Network },
   { id: "test", label: "Buat soal", Icon: ClipboardList },
@@ -991,6 +995,40 @@ const SIDEBAR_TABS: Array<{
   { id: "assessment", label: "Soal", Icon: ClipboardList },
 ];
 
+/** What a reply can ask the chat to do; read through a ref so the rendered reply never needs a new callback. */
+interface ReplyHandlers {
+  openMindmap: (messageId: string, mindmap: MindmapPayload) => void;
+  openAssessment: (messageId: string) => void;
+  toggleVisual: (messageId: string, saved: boolean) => void;
+}
+
+/**
+ * One assistant reply, rendered again only when its text or its save state changes. Without this, every keystroke in
+ * the composer re-parsed and re-drew every reply in the history (diagrams included).
+ */
+const ReplyContent = memo(function ReplyContent({
+  messageId,
+  content,
+  savable,
+  saving,
+  handlers,
+}: {
+  messageId: string;
+  content: string;
+  savable: boolean;
+  saving: boolean;
+  handlers: RefObject<ReplyHandlers>;
+}) {
+  return (
+    <FormattedContent
+      content={content}
+      onOpenMindmap={(mindmap) => handlers.current.openMindmap(messageId, mindmap)}
+      onOpenAssessment={() => handlers.current.openAssessment(messageId)}
+      visualSave={savable ? { saving, onToggle: (saved) => handlers.current.toggleVisual(messageId, saved) } : undefined}
+    />
+  );
+});
+
 export function MaterialChatbot({
   initialMaterial,
   initialReplyPending = false,
@@ -1013,10 +1051,13 @@ export function MaterialChatbot({
   const [chatId, setChatId] = useState<string | null>(
     initialMaterial?.id && isUuid(initialMaterial.id) ? initialMaterial.id : null,
   );
+  const { models: chatModels, model: chatModel, setModel: setChatModel, rememberFor: rememberChatModel } = useChatModel(chatId);
   const [title, setTitle] = useState(initialMaterial?.title ?? "Materi kelas baru");
   const [sources, setSources] = useState<MaterialSource[]>(initialMaterial?.sources ?? []);
   const [messages, setMessages] = useState<ChatMessageItem[]>(initialMaterial?.messages ?? []);
   const visualSaver = useSaveVisual(chatId, (saved) => setMessages((prev) => prev.map((m) => (m.id === saved.id ? { ...m, content: saved.content } : m))));
+  // the latest handlers for the memoized replies; updated after every render, read only when a reply is clicked
+  const replyHandlers = useRef<ReplyHandlers>({ openMindmap: () => {}, openAssessment: () => {}, toggleVisual: () => {} });
   const [stagedFile, setStagedFile] = useState<MaterialSource | null>(null);
   const [rawFile, setRawFile] = useState<File | null>(null);
   const [uploadProgress, setUploadProgress] = useState<number>(100);
@@ -1081,6 +1122,27 @@ export function MaterialChatbot({
   const [openAssessmentMsgId, setOpenAssessmentMsgId] = useState<string | null>(null);
   const [openAssessmentKind, setOpenAssessmentKind] = useState<"pretest" | "posttest" | null>(null);
   const prevAssessmentMsgIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    replyHandlers.current = {
+      openMindmap: (messageId, mindmap) => {
+        setCustomMindmap(mindmap);
+        setCustomMindmapMsgId(messageId);
+        setActiveTab("mindmap");
+        setSidebarOpen(true);
+      },
+      openAssessment: (messageId) => {
+        setOpenAssessmentMsgId(messageId);
+        setOpenAssessmentKind(null);
+        setActiveTab("assessment");
+        setSidebarOpen(true);
+      },
+      toggleVisual: (messageId, saved) => {
+        const message = messages.find((m) => m.id === messageId);
+        if (message) void visualSaver.toggle(message, saved);
+      },
+    };
+  });
 
   const latestAssessmentEntry = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -1359,6 +1421,7 @@ export function MaterialChatbot({
     if (chatId) formData.set("chat_id", chatId);
     formData.set("title", nextTitle);
     formData.set("text", finalText);
+    formData.set("model", chatModel);
     if (fileToSend) formData.set("file", fileToSend, fileToSend.name);
 
     const result = await sendChatMessageAction(formData);
@@ -1370,6 +1433,7 @@ export function MaterialChatbot({
     }
 
     if (!chatId) {
+      rememberChatModel(result.chat.id);
       setChatId(result.chat.id);
       window.history.replaceState(null, "", `/teacher/materials/${result.chat.id}`);
     }
@@ -1736,21 +1800,12 @@ export function MaterialChatbot({
                         <div className="flex min-w-0 max-w-4xl flex-1 flex-col gap-2">
                         <p className="text-caption font-semibold text-muted">Asisten AI</p>
 
-                        <FormattedContent
+                        <ReplyContent
+                          messageId={message.id}
                           content={message.content}
-                          onOpenMindmap={(mm) => {
-                            setCustomMindmap(mm);
-                            setCustomMindmapMsgId(message.id);
-                            setActiveTab("mindmap");
-                            setSidebarOpen(true);
-                          }}
-                          onOpenAssessment={() => {
-                            setOpenAssessmentMsgId(message.id);
-                            setOpenAssessmentKind(null);
-                            setActiveTab("assessment");
-                            setSidebarOpen(true);
-                          }}
-                          visualSave={isUuid(message.id) ? { saving: visualSaver.savingId === message.id, onToggle: (saved) => void visualSaver.toggle(message, saved) } : undefined}
+                          savable={isUuid(message.id)}
+                          saving={visualSaver.savingId === message.id}
+                          handlers={replyHandlers}
                         />
 
                         <footer className="flex flex-wrap items-center gap-2">
@@ -1882,8 +1937,8 @@ export function MaterialChatbot({
                     className="focus-bare block max-h-36 min-h-[48px] w-full resize-none bg-transparent px-1 py-1 text-body text-ink outline-none placeholder:text-muted"
                   />
 
-                  <div className="mt-2 flex items-center justify-between gap-2 pt-1">
-                    <div className="flex min-w-0 items-center gap-2">
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={() => fileInputRef.current?.click()}
@@ -1892,6 +1947,12 @@ export function MaterialChatbot({
                         <Paperclip size={18} strokeWidth={1.75} aria-hidden="true" />
                         <span>Unggah materi</span>
                       </button>
+                      <ModelPicker
+                        models={chatModels}
+                        value={chatModel}
+                        onChange={setChatModel}
+                        disabled={isSending}
+                      />
                       <span className="hidden truncate text-caption text-muted xl:inline">Enter untuk kirim · Shift + Enter untuk baris baru</span>
                     </div>
 

@@ -12,7 +12,7 @@ export const metadata = { title: "Materi kelas" };
 
 function toFileKind(raw: string): FileKind {
   const upper = raw.toUpperCase();
-  if (upper === "DOCX" || upper === "PPTX") return upper;
+  if (upper === "DOCX" || upper === "PPTX" || upper === "MD") return upper;
   return "PDF";
 }
 

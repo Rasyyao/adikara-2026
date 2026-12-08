@@ -10,6 +10,7 @@
     "test": "pnpm --dir apps/api test",
     "seed": "pnpm --dir apps/api seed",
     "routes": "pnpm --silent --dir apps/api routes",
-    "openapi": "pnpm --dir apps/api openapi"
+    "openapi": "pnpm --dir apps/api openapi",
+    "sync:block-program": "node scripts/sync-block-program.mjs"
   }
 }

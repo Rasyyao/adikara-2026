@@ -26,7 +26,7 @@ interface Base extends Style {
   diagram?: DiagramTag;
 }
 
-export type DiagramKind = "flow" | "timeline" | "comparison" | "trace";
+export type DiagramKind = "flow" | "timeline" | "comparison" | "concept" | "trace" | "illustration";
 export type FlowNodeKind = "start" | "step" | "decision" | "end";
 
 /**
@@ -50,6 +50,8 @@ export interface DiagramTag {
   deco?: boolean;
   /** On a code simulation: a variable whose value this step gave or changed, lit up with the line that did it. */
   changed?: boolean;
+  /** Real executable code associated with this diagram for tracing/simulation. */
+  code?: string;
 }
 
 export interface BoxElement extends Base {
@@ -111,7 +113,37 @@ export interface QuizElement extends Base {
   closed?: boolean;
 }
 
-export type BoardElement = BoxElement | PointsElement | TextElement | MindmapElement | QuizElement;
+/** Size a block-coding problem card is drawn at before scaling; it keeps these proportions when resized. */
+export const PROBLEM_CARD = { w: 380, h: 460 };
+
+/**
+ * A block-coding problem (Soal Blok Kode) placed on the board. A student clicks the card to open the interactive
+ * block puzzle workspace; the teacher clicks it to solve/demonstrate the blocks on the board or monitor student results.
+ */
+export interface ProblemElement extends Base {
+  type: "problem";
+  width: number;
+  height: number;
+  /** Session problem ID (from sendProblemAction) so students can solve it and teacher can watch results. */
+  sessionProblemId: string;
+  /** Original teacher problem ID so the teacher can also load the block puzzle directly. */
+  problemId?: string | null;
+  sessionId: string;
+  title: string;
+  modes: { blocks: boolean; code: boolean };
+  closed?: boolean;
+}
+
+/** An AI-generated illustration placed on the board; moves and scales keeping its aspect ratio. */
+export interface ImageElement extends Base {
+  type: "image";
+  width: number;
+  height: number;
+  src: string;
+  alt?: string;
+}
+
+export type BoardElement = BoxElement | PointsElement | TextElement | MindmapElement | QuizElement | ProblemElement | ImageElement;
 
 export interface Bounds {
   x: number;

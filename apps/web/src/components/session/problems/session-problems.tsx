@@ -1,32 +1,60 @@
 "use client";
 
-import { Activity, BarChart3, CheckCircle2, ChevronDown, Code2, Loader2, Lock, Puzzle, Send, Users, X } from "lucide-react";
-import Link from "next/link";
-import { useCallback, useEffect, useId, useState } from "react";
-import { listReadyProblemsAction } from "@/app/actions/problems";
-import { closeSessionProblemAction, listSessionProblemsAction, problemResultsAction, sendProblemAction } from "@/app/actions/session-problems";
+import { Activity, BarChart3, CheckCircle2, ChevronDown, Code2, Loader2, Lock, Play, Plus, Puzzle, Users } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { checkProblemAction } from "@/app/actions/problems";
+import { closeSessionProblemAction, listSessionProblemsAction, problemResultsAction } from "@/app/actions/session-problems";
 import { ProblemDialog } from "@/components/problems/problem-dialog";
+import { asStudentChallenge, ProblemSolver } from "@/components/problems/problem-solver";
+import { solutionFor } from "@/components/problems/solution";
 import { Button } from "@/components/ui/button";
-import { Modal } from "@/components/ui/modal";
 import { useToast } from "@/components/ui/toast";
-import type { ProblemResults, ProblemSummary, SessionProblemView } from "@/lib/api/types";
+import type { ProblemResults, SessionProblemView } from "@/lib/api/types";
 import type { LiveChannel } from "../board/live-sync";
 import { useLiveRefresh } from "../use-live-refresh";
+import { gradeLocally } from "./board-problem-dialog";
+import { ProblemPickerModal, type BoardProblemPayload } from "./problem-picker";
+
+export type { BoardProblemPayload };
 
 type Row = SessionProblemView & { opened: number; solved: number };
 
 const ModeChips = ({ modes }: { modes: SessionProblemView["modes"] }) => (
   <span className="inline-flex gap-1">
-    {modes.blocks && <span className="rounded-sm bg-bg px-1.5 py-0.5 text-caption font-semibold text-muted">🧩 Blok</span>}
-    {modes.code && <span className="rounded-sm bg-bg px-1.5 py-0.5 font-mono text-caption font-semibold text-muted">{"</>"} JS</span>}
+    {modes.blocks && (
+      <span className="inline-flex items-center gap-1 rounded-sm bg-bg px-1.5 py-0.5 text-caption font-semibold text-muted">
+        <Puzzle size={12} strokeWidth={2} aria-hidden="true" />
+        Blok
+      </span>
+    )}
+    {modes.code && (
+      <span className="inline-flex items-center gap-1 rounded-sm bg-bg px-1.5 py-0.5 font-mono text-caption font-semibold text-muted">
+        <Code2 size={12} strokeWidth={2} aria-hidden="true" />
+        JS
+      </span>
+    )}
   </span>
 );
 
 /**
- * Problems in a live session, the way an interactive whiteboard pushes an activity: the teacher picks a ready problem,
- * it pops up on every student's screen, and the bar shows live how many solved it. Shown next to the session tabs.
+ * Soal Blok controls in a live session: the teacher picks a problem, places it on the whiteboard (so it can be solved
+ * on the board) and sends it to every student's screen.
  */
-export function SessionProblems({ sessionId, materialId, channel, live }: { sessionId: string; materialId: string | null; channel: LiveChannel | null; live: boolean }) {
+export function SessionProblems({
+  sessionId,
+  materialId,
+  channel,
+  live,
+  sessionEnded = false,
+  onPutOnBoard,
+}: {
+  sessionId: string;
+  materialId: string | null;
+  channel: LiveChannel | null;
+  live: boolean;
+  sessionEnded?: boolean;
+  onPutOnBoard?: (problem: BoardProblemPayload) => void;
+}) {
   const [items, setItems] = useState<Row[] | null>(null);
   const [picking, setPicking] = useState(false);
   const [watching, setWatching] = useState<string | null>(null);
@@ -48,11 +76,26 @@ export function SessionProblems({ sessionId, materialId, channel, live }: { sess
   // A compact bar that sits next to the session tabs, so the whiteboard keeps its height: the problems being worked on
   // as chips, the closed ones behind a small dropdown, and the send button.
   return (
-    <section aria-label="Soal pemecahan masalah" className="flex flex-wrap items-center justify-end gap-2">
+    <section aria-label="Soal Blok" className="flex flex-wrap items-center justify-end gap-2">
       {open.length > 0 && (
-        <ul aria-label="Soal yang sedang dikerjakan" className="flex min-w-0 flex-wrap items-center gap-2">
+        <ul aria-label="Soal Blok yang sedang dikerjakan" className="flex min-w-0 flex-wrap items-center gap-2">
           {open.map((p) => (
-            <ProblemChip key={p.id} problem={p} onWatch={() => setWatching(p.id)} />
+            <ProblemChip
+              key={p.id}
+              problem={p}
+              onWatch={() => setWatching(p.id)}
+              onPutOnBoard={
+                onPutOnBoard
+                  ? () =>
+                      onPutOnBoard({
+                        sessionProblemId: p.id,
+                        problemId: p.problem_id,
+                        title: p.title,
+                        modes: p.modes,
+                      })
+                  : undefined
+              }
+            />
           ))}
         </ul>
       )}
@@ -76,22 +119,27 @@ export function SessionProblems({ sessionId, materialId, channel, live }: { sess
           )}
         </div>
       )}
-      {!live && <span className="text-caption text-muted">Bisa dikirim setelah sesi dimulai</span>}
-      <Button
-        onClick={() => setPicking(true)}
-        disabled={!live}
-        title={live ? "Soal langsung muncul sebagai popup di layar setiap siswa" : "Mulai sesi dulu untuk mengirim soal ke siswa"}
-        className="min-h-10 px-3 text-small"
-      >
-        <Puzzle size={18} strokeWidth={1.75} aria-hidden="true" />
-        Kirim soal ke siswa
-      </Button>
+      {!sessionEnded && (
+        <Button
+          onClick={() => setPicking(true)}
+          title={live ? "Kirim Soal Blok ke kelas dan tempel kartu di papan" : "Kirim Soal Blok ke sesi dan tempel kartu di papan"}
+          className="min-h-10 px-3 text-small"
+        >
+          <Puzzle size={18} strokeWidth={1.75} aria-hidden="true" />
+          Kirim Soal Blok
+        </Button>
+      )}
 
       {picking && (
-        <ProblemPicker
+        <ProblemPickerModal
           sessionId={sessionId}
           materialId={materialId}
           onClose={() => setPicking(false)}
+          onPutOnBoard={(payload) => {
+            setPicking(false);
+            void load();
+            onPutOnBoard?.(payload);
+          }}
           onSent={(sent) => {
             setPicking(false);
             void load();
@@ -99,12 +147,21 @@ export function SessionProblems({ sessionId, materialId, channel, live }: { sess
           }}
         />
       )}
-      {watching && <ProblemResultsPanel sessionId={sessionId} problemId={watching} channel={channel} onClosed={() => void load()} onClose={() => setWatching(null)} />}
+      {watching && (
+        <ProblemResultsPanel
+          sessionId={sessionId}
+          problemId={watching}
+          channel={channel}
+          sessionEnded={sessionEnded}
+          onClosed={() => void load()}
+          onClose={() => setWatching(null)}
+        />
+      )}
     </section>
   );
 }
 
-function ProblemChip({ problem, onWatch }: { problem: Row; onWatch: () => void }) {
+function ProblemChip({ problem, onWatch, onPutOnBoard }: { problem: Row; onWatch: () => void; onPutOnBoard?: () => void }) {
   return (
     <li className="flex min-w-0 items-center gap-2 rounded-md border border-success/40 bg-success/5 py-1 pl-3 pr-1">
       <span className="size-2 shrink-0 rounded-full bg-success motion-safe:animate-pulse" aria-hidden="true" />
@@ -114,13 +171,23 @@ function ProblemChip({ problem, onWatch }: { problem: Row; onWatch: () => void }
       <span className="shrink-0 text-caption text-muted">
         <b className="text-success">{problem.solved}</b>/{problem.opened} selesai
       </span>
+      {onPutOnBoard && (
+        <button
+          type="button"
+          onClick={onPutOnBoard}
+          className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-md border border-primary/40 bg-primary-tint px-2 text-caption font-semibold text-primary transition-colors hover:bg-primary hover:text-white"
+        >
+          <Plus size={13} strokeWidth={2.2} aria-hidden="true" />
+          Ke papan
+        </button>
+      )}
       <button
         type="button"
         onClick={onWatch}
         className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-md bg-primary px-2.5 text-caption font-semibold text-white transition-colors hover:bg-primary-hover"
       >
         <Activity size={14} strokeWidth={2} aria-hidden="true" />
-        Pantau langsung
+        Buka & Pantau
       </button>
     </li>
   );
@@ -152,88 +219,6 @@ function ProblemRow({ problem, onWatch }: { problem: Row; onWatch: () => void })
   );
 }
 
-/** Choose a ready problem to send; those of the session's material first. */
-function ProblemPicker({ sessionId, materialId, onClose, onSent }: { sessionId: string; materialId: string | null; onClose: () => void; onSent: (sent: SessionProblemView) => void }) {
-  const id = useId();
-  const toast = useToast();
-  const [items, setItems] = useState<ProblemSummary[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [sending, setSending] = useState<string | null>(null);
-
-  useEffect(() => {
-    let alive = true;
-    listReadyProblemsAction().then((r) => {
-      if (!alive) return;
-      if (r.ok) setItems([...r.data].sort((a, b) => Number(b.material?.id === materialId) - Number(a.material?.id === materialId)));
-      else setError(r.message);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [materialId]);
-
-  const send = async (problem: ProblemSummary) => {
-    setSending(problem.id);
-    const result = await sendProblemAction(sessionId, problem.id);
-    setSending(null);
-    if (!result.ok) return toast.error(result.message);
-    toast.success(`“${problem.title}” dikirim ke siswa.`);
-    onSent(result.data.problem);
-  };
-
-  return (
-    <Modal open onClose={() => !sending && onClose()} labelledBy={`${id}-title`} className="max-w-[640px]">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <h2 id={`${id}-title`} className="text-h2 font-semibold text-ink">
-            Kirim soal ke siswa
-          </h2>
-          <p className="mt-1 text-small text-muted">Soal langsung muncul sebagai popup di layar setiap siswa di sesi ini. Hanya soal yang sudah ditandai siap yang bisa dikirim.</p>
-        </div>
-        <button type="button" onClick={onClose} aria-label="Tutup" className="flex size-9 shrink-0 items-center justify-center rounded-md text-muted hover:bg-bg hover:text-ink">
-          <X size={18} strokeWidth={2} aria-hidden="true" />
-        </button>
-      </div>
-      <div className="mt-4 max-h-[60dvh] overflow-y-auto">
-        {error ? (
-          <p className="text-small text-danger">{error}</p>
-        ) : items === null ? (
-          <p className="flex items-center gap-2 text-small text-muted">
-            <Loader2 size={16} className="animate-spin" aria-hidden="true" />
-            Memuat soal…
-          </p>
-        ) : items.length === 0 ? (
-          <div className="rounded-md border border-dashed border-border p-4 text-center">
-            <p className="text-small text-muted">Belum ada soal yang siap. Buat soal, coba sebagai siswa, lalu tandai siap.</p>
-            <Link href="/teacher/problems" className="mt-2 inline-flex min-h-10 items-center text-small font-semibold text-primary hover:underline">
-              Buka halaman Soal
-            </Link>
-          </div>
-        ) : (
-          <ul className="flex flex-col gap-2">
-            {items.map((p) => (
-              <li key={p.id} className="flex items-center gap-3 rounded-md border border-border p-3">
-                <div className="min-w-0 flex-1">
-                  <p className="flex flex-wrap items-center gap-2 text-small font-semibold text-ink">
-                    <span className="truncate">{p.title}</span>
-                    <ModeChips modes={p.modes} />
-                  </p>
-                  <p className="line-clamp-2 text-caption text-muted">{p.story}</p>
-                  {p.material && <p className="mt-0.5 text-caption text-muted">{p.material.id === materialId ? "Materi sesi ini" : p.material.title}</p>}
-                </div>
-                <Button onClick={() => send(p)} loading={sending === p.id} disabled={sending !== null} aria-label={`Kirim ${p.title}`}>
-                  <Send size={16} strokeWidth={1.75} aria-hidden="true" />
-                  Kirim
-                </Button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-    </Modal>
-  );
-}
-
 const STATUS = {
   solved: { label: "Selesai", tone: "bg-success/10 text-success" },
   working: { label: "Mengerjakan", tone: "bg-primary-tint text-primary" },
@@ -242,9 +227,24 @@ const STATUS = {
 
 const duration = (ms: number | null) => (ms === null ? "–" : ms < 60_000 ? `${Math.round(ms / 1000)} dtk` : `${Math.floor(ms / 60_000)} mnt ${Math.round((ms % 60_000) / 1000)} dtk`);
 
-/** Live view of one sent problem: who solved it, with blocks or JavaScript, after how many tries, and their code. */
-export function ProblemResultsPanel({ sessionId, problemId, channel, onClosed, onClose }: { sessionId: string; problemId: string; channel: LiveChannel | null; onClosed: () => void; onClose: () => void }) {
+/** Live view of one sent Soal Blok: monitor who solved it (with blocks or JavaScript, tries, and code) or try solving it right here. */
+export function ProblemResultsPanel({
+  sessionId,
+  problemId,
+  channel,
+  sessionEnded = false,
+  onClosed,
+  onClose,
+}: {
+  sessionId: string;
+  problemId: string;
+  channel: LiveChannel | null;
+  sessionEnded?: boolean;
+  onClosed: () => void;
+  onClose: () => void;
+}) {
   const toast = useToast();
+  const [tab, setTab] = useState<"results" | "solve">("results");
   const [data, setData] = useState<ProblemResults | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [closing, setClosing] = useState(false);
@@ -276,38 +276,92 @@ export function ProblemResultsPanel({ sessionId, problemId, channel, onClosed, o
     const result = await closeSessionProblemAction(sessionId, problemId);
     setClosing(false);
     if (!result.ok) return toast.error(result.message);
-    toast.success("Soal ditutup. Siswa tidak bisa menjawab lagi.");
+    toast.success("Soal Blok ditutup. Siswa tidak bisa menjawab lagi.");
     onClosed();
     void load();
   };
 
   const s = data?.summary;
-  const open = data?.problem.status === "open";
+  const problemOpen = data?.problem.status === "open";
+  const canClose = !sessionEnded && problemOpen;
   const share = s && s.joined ? Math.round((s.solved / s.joined) * 100) : 0;
+  const studentChallenge = useMemo(() => (data ? asStudentChallenge(data.problem.challenge) : null), [data]);
+  const solution = useMemo(() => (data ? solutionFor(data.problem.challenge) : null), [data]);
 
   return (
     <ProblemDialog
-      eyebrow={open ? "Pantau langsung" : "Hasil soal"}
+      eyebrow={tab === "solve" ? "Soal Blok" : canClose ? "Pantau langsung" : "Hasil Soal Blok"}
       title={data?.problem.title ?? "Memuat…"}
       onClose={onClose}
+      fill={tab === "solve" && !error}
       actions={
-        open ? (
-          <Button variant="secondary" onClick={close} loading={closing}>
-            <Lock size={16} strokeWidth={1.75} aria-hidden="true" />
-            Tutup soal
-          </Button>
-        ) : data ? (
-          <span className="rounded-sm bg-bg px-2 py-1 text-caption font-semibold text-muted">Ditutup</span>
-        ) : null
+        <div className="flex flex-wrap items-center gap-2">
+          <div role="tablist" aria-label="Mode tampilan Soal Blok" className="flex rounded-lg border border-border bg-bg p-0.5">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "results"}
+              onClick={() => setTab("results")}
+              className={`inline-flex min-h-9 items-center gap-1.5 rounded-md px-3 text-caption font-semibold transition-colors ${
+                tab === "results" ? "bg-primary text-white shadow-sm" : "text-muted hover:text-ink"
+              }`}
+            >
+              <Activity size={13} strokeWidth={2.2} aria-hidden="true" />
+              Pantau siswa ({s?.solved ?? 0}/{s?.joined ?? 0})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "solve"}
+              onClick={() => setTab("solve")}
+              className={`inline-flex min-h-9 items-center gap-1.5 rounded-md px-3 text-caption font-semibold transition-colors ${
+                tab === "solve" ? "bg-primary text-white shadow-sm" : "text-muted hover:text-ink"
+              }`}
+            >
+              <Play size={13} strokeWidth={2.2} aria-hidden="true" />
+              Coba kerjakan
+            </button>
+          </div>
+          {canClose ? (
+            <Button variant="secondary" onClick={close} loading={closing}>
+              <Lock size={16} strokeWidth={1.75} aria-hidden="true" />
+              Tutup soal
+            </Button>
+          ) : sessionEnded ? (
+            <span className="inline-flex items-center gap-1 rounded-sm border border-border bg-bg px-2.5 py-1 text-caption font-semibold text-muted">
+              <Lock size={13} strokeWidth={2} aria-hidden="true" />
+              Sesi selesai
+            </span>
+          ) : data ? (
+            <span className="inline-flex items-center gap-1 rounded-sm border border-border bg-bg px-2.5 py-1 text-caption font-semibold text-muted">
+              <Lock size={13} strokeWidth={2} aria-hidden="true" />
+              Ditutup
+            </span>
+          ) : null}
+        </div>
       }
     >
       {error ? (
-        <p className="text-small text-danger">{error}</p>
-      ) : !data || !s ? (
-        <p className="flex items-center gap-2 text-small text-muted">
+        <p className="p-5 text-small text-danger">{error}</p>
+      ) : !data || !s || !studentChallenge ? (
+        <p className="flex items-center gap-2 p-5 text-small text-muted">
           <Loader2 size={16} className="animate-spin" aria-hidden="true" />
-          Memuat hasil…
+          Memuat…
         </p>
+      ) : tab === "solve" ? (
+        <ProblemSolver
+          title={data.problem.title}
+          story={data.problem.story}
+          challenge={studentChallenge}
+          solution={solution}
+          checkBlocks={async (workspace) => {
+            if (data.problem.problem_id) {
+              const res = await checkProblemAction(data.problem.problem_id, workspace);
+              if (res.ok) return res;
+            }
+            return { ok: true, data: gradeLocally(data.problem.challenge, workspace) };
+          }}
+        />
       ) : (
         <div className="mx-auto flex max-w-5xl flex-col gap-4">
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
@@ -332,6 +386,7 @@ export function ProblemResultsPanel({ sessionId, problemId, channel, onClosed, o
                   <tr>
                     <th className="px-4 py-2">Siswa</th>
                     <th className="px-4 py-2">Status</th>
+                    <th className="px-4 py-2">Tes lulus</th>
                     <th className="hidden px-4 py-2 sm:table-cell">Cara</th>
                     <th className="px-4 py-2">Percobaan</th>
                     <th className="hidden px-4 py-2 md:table-cell">Waktu</th>
@@ -365,7 +420,13 @@ function Tile({ label, value, tone = "text-ink", Icon }: { label: string; value:
 
 function StudentRow({ row, expanded, onToggle }: { row: ProblemResults["students"][number]; expanded: boolean; onToggle: () => void }) {
   const status = STATUS[row.status];
-  const tries = [row.block_checks ? `${row.block_checks}× periksa blok` : null, row.code_runs ? `${row.code_runs}× jalankan kode` : null].filter(Boolean).join(" · ");
+  const tries = [
+    row.block_checks ? `${row.block_checks}× periksa` : null,
+    row.code_runs ? `${row.code_runs}× jalankan JS` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const allPassed = Boolean(row.last_check && row.last_check.total > 0 && row.last_check.passed === row.last_check.total);
   return (
     <>
       <tr className="border-t border-border">
@@ -378,12 +439,35 @@ function StudentRow({ row, expanded, onToggle }: { row: ProblemResults["students
         <td className="px-4 py-2.5">
           <span className={`inline-flex rounded-full px-2 py-0.5 text-caption font-semibold ${status.tone}`}>{status.label}</span>
         </td>
-        <td className="hidden px-4 py-2.5 text-muted sm:table-cell">{row.solved_with === "blocks" ? "🧩 Blok" : row.solved_with === "code" ? "</> JavaScript" : "–"}</td>
+        <td className="whitespace-nowrap px-4 py-2.5 tabular-nums">
+          {row.last_check ? (
+            <span className={allPassed ? "font-semibold text-success" : "text-ink"}>
+              Tes lulus {row.last_check.passed}/{row.last_check.total}
+            </span>
+          ) : (
+            <span className="text-muted">—</span>
+          )}
+        </td>
+        <td className="hidden px-4 py-2.5 sm:table-cell">
+          {row.solved_with === "blocks" ? (
+            <span className="inline-flex items-center gap-1 rounded-sm bg-primary-tint px-2 py-0.5 text-caption font-semibold text-primary">
+              <Puzzle size={12} strokeWidth={2} aria-hidden="true" />
+              Blok
+            </span>
+          ) : row.solved_with === "code" ? (
+            <span className="inline-flex items-center gap-1 rounded-sm border border-border bg-bg px-2 py-0.5 text-caption font-semibold text-ink">
+              <Code2 size={12} strokeWidth={2} aria-hidden="true" />
+              JavaScript
+            </span>
+          ) : (
+            <span className="text-muted">—</span>
+          )}
+        </td>
         <td className="px-4 py-2.5 text-muted">
-          <span className="block">{tries || "–"}</span>
+          <span className="block">{tries || "—"}</span>
           {row.code_total !== null && (
             <span className="block text-caption">
-              tes lolos {row.code_passed}/{row.code_total}
+              JS lulus {row.code_passed}/{row.code_total}
             </span>
           )}
           {row.code && (
@@ -396,8 +480,8 @@ function StudentRow({ row, expanded, onToggle }: { row: ProblemResults["students
       </tr>
       {expanded && row.code && (
         <tr>
-          <td colSpan={5} className="px-4 pb-3">
-            <pre className="max-h-64 overflow-auto rounded-md bg-[#1e2129] p-3 font-mono text-caption text-[#e6e8ee]">{row.code}</pre>
+          <td colSpan={6} className="px-4 pb-3">
+            <pre className="max-h-64 overflow-auto rounded-md bg-ink p-3 font-mono text-caption text-surface">{row.code}</pre>
           </td>
         </tr>
       )}

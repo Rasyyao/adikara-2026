@@ -48,6 +48,7 @@ const EXPECTED_TAGS: Record<string, string> = {
   "post /problems/{id}/check": "Teacher · problems",
   "post /chats": "Teacher · chats",
   "get /chats": "Teacher · chats",
+  "get /chats/models": "Teacher · chats",
   "get /chats/{id}": "Teacher · chats",
   "delete /chats/{id}": "Teacher · chats",
   "get /chats/{id}/messages": "Teacher · chats",
@@ -90,6 +91,7 @@ const EXPECTED_TAGS: Record<string, string> = {
   "get /auth/me": "Shared · auth",
   "get /sessions/{id}/events": "Shared · sessions",
   "post /sessions/{id}/live": "Shared · sessions",
+  "get /visual-images/{teacherId}/{file}": "Shared · visual-images",
 };
 
 describe("Swagger: endpoints are grouped by role", () => {

@@ -145,6 +145,13 @@ export interface ChatView {
   created_at: string;
 }
 
+export interface ChatModelOption {
+  id: string;
+  label: string;
+  description: string;
+  default: boolean;
+}
+
 export interface MaterialView {
   id: string;
   title: string;
@@ -335,10 +342,24 @@ export interface TeacherInsights {
     answered: number;
     wrong: number;
     correct_rate: number;
+    wrong_rate?: number;
+    low_sample?: boolean;
+    material_title?: string | null;
+    page?: string | null;
     top_wrong: { key: string; text: string; count: number } | null;
     missed_by: string[];
   }[];
-  topics: { topic: string; material_title: string | null; questions: number; answered: number; wrong: number; correct_rate: number | null; struggling_students: number }[];
+  topics: {
+    topic: string;
+    label?: string;
+    material_title: string | null;
+    questions: number;
+    answered: number;
+    wrong: number;
+    correct_rate: number | null;
+    struggling_students: number;
+    sample_questions?: string[];
+  }[];
   students: {
     student_id: string;
     name: string;
@@ -355,11 +376,22 @@ export interface TeacherInsights {
   }[];
 }
 
+export interface PracticeQuestion {
+  topic: string;
+  question: string;
+  options: string[];
+  answer: "A" | "B" | "C" | "D";
+  explanation: string;
+  misconception: string;
+}
+
 /** AI feedback for the teacher about one class (written by the AI worker). */
 export interface ReportFeedback {
   summary: string;
+  data_note?: string;
   focus_topics: { topic: string; finding: string; suggestion: string }[];
   questions: { question: string; misconception: string; suggestion: string }[];
+  practice_questions?: PracticeQuestion[];
   students: { name: string; reason: string; action: string }[];
   next_steps: string[];
 }
@@ -403,6 +435,8 @@ export type Json = null | boolean | number | string | Json[] | { [key: string]: 
 export interface CodeTest {
   args: Json[];
   expected: Json;
+  /** Whether this test is shown to students as a worked example (otherwise counted as hidden). */
+  example?: boolean;
 }
 
 /** A JavaScript task: one function that must pass the tests. `reference` is the teacher's solution. */
@@ -417,10 +451,17 @@ export interface CodeTask {
 export interface Challenge {
   prompt: string;
   hint: string;
-  ordered: boolean;
-  blocks: PuzzleBlock[];
-  solution: PuzzleNode[];
-  /** Null: solved with blocks only. */
+  /** Grup blok opsional yang tersedia di kotak blok bebas (v2). */
+  toolbox: string[];
+  /** Kunci jawaban dalam format JSON workspace Blockly (v2). */
+  blockKey: unknown | null;
+  /** Apakah siswa juga boleh menyelesaikan soal dengan JavaScript (v2). */
+  allowCode: boolean;
+  /** Bidang lama yang dipertahankan sebagai opsional untuk kompatibilitas data terdahulu. */
+  ordered?: boolean;
+  blocks?: PuzzleBlock[];
+  solution?: PuzzleNode[];
+  /** Null jika fungsi dan kasus uji belum diisi. */
   code: CodeTask | null;
 }
 
@@ -429,7 +470,13 @@ export interface ProblemModes {
   code: boolean;
 }
 
-export type ProblemIssueCode = "story_missing" | "prompt_missing" | "no_mode" | "solution_missing" | "container_empty" | "code_tests_missing";
+export type ProblemIssueCode =
+  | "story_missing"
+  | "prompt_missing"
+  | "function_missing"
+  | "tests_missing"
+  | "examples_missing"
+  | "key_failing";
 
 /** What the AI worker is doing with a draft: writing it, or it could not; null for a normal draft. */
 export type ProblemGeneration = "pending" | "failed" | null;
@@ -469,16 +516,42 @@ export interface ProblemSummary extends ProblemMeta {
   status: "draft" | "ready";
   issues: number;
   answer_blocks: number;
+  /** Jumlah kasus uji contoh yang terlihat oleh siswa. */
+  examples: number;
+  /** Jumlah kasus uji tersembunyi untuk penilaian. */
+  hidden_tests: number;
   modes: ProblemModes;
   updated_at: string;
 }
 
+/** Legacy arrangement grade kept for the current block-workspace editor until it is rewritten. */
 export interface PuzzleGrade {
   correct: boolean;
   blocks: Record<string, "right" | "misplaced" | "extra">;
   missing: number;
   expected: number;
   placed: number;
+}
+
+export interface StudentExample {
+  args: Json[];
+  expected: Json;
+}
+
+export interface BlockCheckExample {
+  args: Json[];
+  expected: Json;
+  got: string;
+  pass: boolean;
+  error: string | null;
+}
+
+/** Server-side grading result for a student's free-block Blockly program. */
+export interface BlockCheck {
+  solved: boolean;
+  errors: string[];
+  examples: BlockCheckExample[];
+  hidden: { passed: number; total: number };
 }
 
 // ---- Problems sent to a live session -------------------------------------------------------
@@ -496,14 +569,17 @@ export interface SessionProblemView {
   closed_at: string | null;
 }
 
-/** The challenge as a student gets it: no block solution, no reference code. */
+/** The challenge as a student gets it: no answer key, only example tests and hidden test count. */
 export interface StudentChallenge {
   prompt: string;
   hint: string;
-  ordered: boolean;
-  blocks: PuzzleBlock[];
-  answer_blocks: number;
-  code: { fn: string; params: string[]; starter: string; tests: CodeTest[] } | null;
+  fn: string;
+  params: string[];
+  examples: StudentExample[];
+  hidden_tests: number;
+  toolbox: string[];
+  allow_code: boolean;
+  starter: string;
 }
 
 export interface ProblemAttemptView {
@@ -511,7 +587,7 @@ export interface ProblemAttemptView {
   solved_at: string | null;
   solved_with: SolvedWith | null;
   block_checks: number;
-  block_answer: PuzzleNode[] | null;
+  block_answer: Record<string, unknown> | null;
   code_runs: number;
   code: string | null;
   code_passed: number | null;
@@ -534,6 +610,8 @@ export interface ProblemResults {
     online: boolean;
     solved_with: SolvedWith | null;
     block_checks: number;
+    /** Hasil pemeriksaan blok terakhir siswa (lulus/total), atau null jika belum memeriksa. */
+    last_check: { passed: number; total: number } | null;
     code_runs: number;
     code_passed: number | null;
     code_total: number | null;

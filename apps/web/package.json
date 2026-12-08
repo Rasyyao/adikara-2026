@@ -11,6 +11,8 @@
     "e2e": "playwright test"
   },
   "dependencies": {
+    "acorn": "8.19.0",
+    "blockly": "13.5.0",
     "katex": "^0.19.1",
     "konva": "^10.9.0",
     "lucide-react": "^1.61.0",

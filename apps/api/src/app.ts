@@ -13,6 +13,7 @@ import { createDocsRouter } from "./docs/ui.js";
 
 /** For routes that carry a whiteboard scene or an edited AI reply. */
 const LARGE_BODY_LIMIT = "2mb";
+const BLOCK_BODY_LIMIT = "256kb";
 
 export interface AppDeps {
   config: Config;
@@ -28,9 +29,10 @@ export interface AppDeps {
 
 export async function createApp({ config, pingDb, repositories, sessionOptions, storage }: AppDeps) {
   const tokens = createTokenService({ secret: config.jwtSecret, ttlSeconds: config.jwtTtlMinutes * 60 });
+  const resolvedStorage = storage ?? createObjectStorage(config.storage);
   const services = await createServices(repositories, tokens, {
     bcryptCost: config.bcryptCost,
-    storage: storage ?? createObjectStorage(config.storage),
+    storage: resolvedStorage,
     session: {
       ttlMs: config.sessionTtlMinutes * 60 * 1000,
       presenceGraceMs: config.sessionPresenceGraceSeconds * 1000,
@@ -38,7 +40,7 @@ export async function createApp({ config, pingDb, repositories, sessionOptions, 
     },
   });
 
-  const groups = createRouteGroups(services, createLimits(config));
+  const groups = createRouteGroups(services, createLimits(config), resolvedStorage);
 
   const app = express();
 
@@ -55,6 +57,16 @@ export async function createApp({ config, pingDb, repositories, sessionOptions, 
       new RegExp(`^${API_PREFIX}/chats/[^/]+/messages/[^/]+$`),
     ],
     express.json({ limit: LARGE_BODY_LIMIT }),
+  );
+  // A Soal Blok answer is a whole Blockly workspace (a modest program is 5–15 KB of JSON), and a problem can carry the
+  // teacher's block answer key: room for a large program, just above the validators' own 200 000-character cap.
+  app.use(
+    [
+      new RegExp(`^${API_PREFIX}/sessions/[^/]+/problems/[^/]+/check$`),
+      new RegExp(`^${API_PREFIX}/problems/[^/]+/check$`),
+      new RegExp(`^${API_PREFIX}/problems(/[^/]+)?$`),
+    ],
+    express.json({ limit: BLOCK_BODY_LIMIT }),
   );
   app.use(express.json({ limit: "10kb" }));
 

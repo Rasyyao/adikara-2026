@@ -1,26 +1,30 @@
 "use client";
 
-import { BookOpen, Lock, Maximize2, Minimize2, PencilLine, Radio, WifiOff } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { BookOpen, Lock, Maximize2, Minimize2, PencilLine, Puzzle, Radio, WifiOff } from "lucide-react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { createQuizAction } from "@/app/actions/quizzes";
+import { listSessionProblemsAction } from "@/app/actions/session-problems";
 import { saveBoardAction } from "@/app/actions/sessions";
 import { useToast } from "@/components/ui/toast";
 import type { BoardScene } from "@/lib/api/types";
 import type { MindmapPayload } from "../materials/mindmap-layout";
 import { defaultNodePrompt } from "../materials/mindmap-parse";
 import type { AssessmentPayload } from "../materials/assessment-editor";
+import { BoardProblemDialog, prefetchBoardProblem } from "./problems/board-problem-dialog";
+import type { BoardProblemPayload } from "./problems/problem-picker";
 import { QuizActivityPill } from "./quiz/quiz-activity-pill";
 import { QuizResultsPanel } from "./quiz/quiz-results";
 import { ElementView } from "./board/element-view";
 import { ContextMenu, type MenuItem } from "./board/context-menu";
-import { diagramOfSelection, diagramPartInfo, diagramPseudocode, diagramSteps, diagramTitle } from "./board/diagram";
+import { diagramCode, diagramFlow, diagramOfSelection, diagramPartInfo, diagramPseudocode, diagramSteps, diagramTitle } from "./board/diagram";
 import { DiagramPanel, DiagramPartPopup } from "./board/diagram-panel";
+import { flowToTraceable } from "@/components/tracer/code-converter";
 import { DiagramPlayback, FocusRing, usePlaybackClock, type Playback } from "./board/diagram-playback";
 import { NodePopup } from "./board/node-popup";
 import { noteElements } from "./board/note";
 import { LiveCursors } from "./board/live-cursors";
 import { useLiveSync, type LiveChannel } from "./board/live-sync";
-import { MaterialPanel, PANEL_PX, type BoardMaterialInfo } from "./board/material-panel";
+import { MaterialPanel, PANEL_PX, type BoardMaterialInfo, type MaterialPanelTab } from "./board/material-panel";
 import {
   boundsOf,
   boundsOfAll,
@@ -51,6 +55,8 @@ import {
   type Bounds,
   type MindmapElement,
   type Point,
+  PROBLEM_CARD,
+  type ProblemElement,
   QUIZ_CARD,
   type QuizElement,
   type Style,
@@ -63,28 +69,10 @@ const SAVE_DELAY_MS = 1500;
 const HISTORY_LIMIT = 100;
 const HANDLE_PX = 10;
 const BACKGROUND = "#ffffff";
-/** The animation panel stuck to the side of its diagram, and the frame that joins them into one card. */
-const DOCK_W = 360;
-const DOCK_MIN_H = 380;
+/** The diagram sidebar along the left of the board (wider when the teacher widens it), and the room kept around a focused diagram. */
+const SIDEBAR_W = 400;
+const SIDEBAR_WIDE_W = 560;
 const FRAME_PAD = 32;
-
-/** A rounded rectangle whose corners on `square` side are not rounded, where the panel joins it. */
-function framePath(b: Bounds, r: number, square: "left" | "right"): string {
-  const [tl, tr, br, bl] = square === "right" ? [r, 0, 0, r] : [0, r, r, 0];
-  const { x, y, w, h } = b;
-  return [
-    `M ${x + tl} ${y}`,
-    `H ${x + w - tr}`,
-    tr ? `A ${tr} ${tr} 0 0 1 ${x + w} ${y + tr}` : "",
-    `V ${y + h - br}`,
-    br ? `A ${br} ${br} 0 0 1 ${x + w - br} ${y + h}` : "",
-    `H ${x + bl}`,
-    bl ? `A ${bl} ${bl} 0 0 1 ${x} ${y + h - bl}` : "",
-    `V ${y + tl}`,
-    tl ? `A ${tl} ${tl} 0 0 1 ${x + tl} ${y}` : "",
-    "Z",
-  ].join(" ");
-}
 
 type SaveState = "idle" | "dirty" | "saving" | "saved" | "error";
 
@@ -168,20 +156,33 @@ export function SessionWhiteboard({
   sessionId,
   initial,
   readOnly: readOnlyProp = false,
+  sessionEnded,
   material = null,
   live = null,
   onOpenQuiz,
+  onOpenProblem,
+  externalProblem,
 }: {
   sessionId: string;
   initial: BoardScene | null;
   readOnly?: boolean;
+  /** Whether the session has ended; defaults to `readOnly`. Marks problem cards closed and hides close controls. */
+  sessionEnded?: boolean;
   /** The material assigned to the session; its panel opens in full screen. */
   material?: BoardMaterialInfo | null;
   /** The session's event stream, for drawing together; `role` is who is looking at this board. */
   live?: { channel: LiveChannel; role: "teacher" | "student" } | null;
   /** A student clicked a quiz card (the teacher's click opens the results here). */
   onOpenQuiz?: (card: QuizElement) => void;
+  /** A student clicked a Soal Blok card on the board. */
+  onOpenProblem?: (card: ProblemElement) => void;
+  /** Problem card requested from outside the whiteboard (e.g., top session bar). */
+  externalProblem?: {
+    id: number;
+    card: Pick<ProblemElement, "type" | "sessionProblemId" | "problemId" | "sessionId" | "title" | "modes">;
+  } | null;
 }) {
+  const isSessionEnded = sessionEnded ?? readOnlyProp;
   const toast = useToast();
   const gridId = useId();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -203,6 +204,12 @@ export function SessionWhiteboard({
   const [panning, setPanning] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
+  const [tabRequest, setTabRequest] = useState<{ id: number; tab: MaterialPanelTab } | null>(null);
+  const tabReqCounter = useRef(0);
+  const openPanelTab = useCallback((tab: MaterialPanelTab) => {
+    setPanelOpen(true);
+    setTabRequest({ id: ++tabReqCounter.current, tab });
+  }, []);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const sizeRef = useRef(size);
   sizeRef.current = size;
@@ -210,6 +217,9 @@ export function SessionWhiteboard({
   const [panelWidth, setPanelWidth] = useState(PANEL_PX);
   const panelMax = Math.max(PANEL_PX, size.w - 96);
   const panelPx = Math.min(panelWidth, panelMax);
+  const [diagramWide, setDiagramWide] = useState(false);
+  /** Width of the diagram sidebar: never so wide that nothing of the board is left beside it. */
+  const sidebarPx = Math.max(0, Math.min(diagramWide ? SIDEBAR_WIDE_W : SIDEBAR_W, size.w - 48));
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; scene: Point } | null>(null);
   const [nodeDetail, setNodeDetail] = useState<{ elementId: string; nodeId: string } | null>(null);
   const clipboardRef = useRef<BoardElement[]>([]);
@@ -225,9 +235,15 @@ export function SessionWhiteboard({
   const [partDetail, setPartDetail] = useState<{ target: string; element: string } | null>(null);
   /** The flow node a pseudocode line under the pointer stands for, outlined on the diagram. */
   const [hoverNode, setHoverNode] = useState<string | null>(null);
+  /** The diagram (and sidebar width) last brought to the middle, a focus waiting for the pointer to lift, and where it went down. */
+  const focusedKey = useRef<string | null>(null);
+  const pendingFocus = useRef<string | null>(null);
+  const downAt = useRef<[number, number] | null>(null);
   const clickPart = useRef<{ id: string; target: string; x: number; y: number } | null>(null);
   /** A quiz card under a press; a click (no drag) on it opens the quiz. */
   const clickQuiz = useRef<{ id: string; x: number; y: number } | null>(null);
+  /** A block-coding problem card under a press; a click (no drag) on it opens the block puzzle workspace. */
+  const clickProblem = useRef<{ id: string; x: number; y: number } | null>(null);
 
   const gesture = useRef<Gesture | null>(null);
   const pointers = useRef(new Map<number, Point>());
@@ -430,16 +446,17 @@ export function SessionWhiteboard({
       const box = boundsOfAll(elementsRef.current.filter((e) => e.diagram?.id === diagramId));
       if (!box || size.w === 0) return;
       const reserved = panelOpen && !readOnly && !student ? panelPx + 16 : 0;
-      const roomW = size.w - reserved - DOCK_W - 48;
+      // the sidebar covers the left: the diagram goes in the middle of what is left between it and the material panel
+      const roomW = Math.max(120, size.w - reserved - sidebarPx - 32);
       const roomH = size.h - 72 - 24; // under the toolbar
       const w = box.w + FRAME_PAD * 2;
       const h = box.h + FRAME_PAD * 2;
       const zoom = clampZoom(Math.min(roomW / w, roomH / h, 2.5));
-      const left = (size.w - reserved - (w * zoom + DOCK_W)) / 2;
+      const left = sidebarPx + 16 + (roomW - w * zoom) / 2;
       const top = 72 + (roomH - h * zoom) / 2;
       glideTo({ zoom, x: left - (box.x - FRAME_PAD) * zoom, y: top - (box.y - FRAME_PAD) * zoom });
     },
-    [glideTo, panelOpen, panelPx, readOnly, size.h, size.w, student],
+    [glideTo, panelOpen, panelPx, readOnly, sidebarPx, size.h, size.w, student],
   );
 
   useEffect(() => {
@@ -448,23 +465,33 @@ export function SessionWhiteboard({
   }, [fit, glideTo]);
 
   // size of the board, and the first view: the drawing in the middle
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = containerRef.current;
     if (!node) return;
-    const observer = new ResizeObserver(([entry]) => {
-      const w = entry.contentRect.width;
-      const h = entry.contentRect.height;
+    const measure = (w: number, h: number) => {
+      if (w === 0 || h === 0) return;
       if (sizeRef.current.w === w && sizeRef.current.h === h) return;
+      sizeRef.current = { w, h };
       setSize({ w, h });
+      if (!framed.current) {
+        framed.current = true;
+        const box = boundsOfAll(elementsRef.current);
+        if (!box) {
+          setView({ x: w / 2, y: h / 2, zoom: 1 });
+        } else {
+          const zoom = clampZoom(Math.min((w - 120) / Math.max(box.w, 1), (h - 160) / Math.max(box.h, 1), 1.5));
+          setView({ zoom, x: w / 2 - (box.x + box.w / 2) * zoom, y: h / 2 - (box.y + box.h / 2) * zoom });
+        }
+      }
+    };
+    const rect = node.getBoundingClientRect();
+    measure(rect.width, rect.height);
+    const observer = new ResizeObserver(([entry]) => {
+      measure(entry.contentRect.width, entry.contentRect.height);
     });
     observer.observe(node);
     return () => observer.disconnect();
-  }, []);
-  useEffect(() => {
-    if (framed.current || size.w === 0) return;
-    framed.current = true;
-    fit();
-  }, [size.w, fit]);
+  }, [setView]);
 
   // wheel: Ctrl/⌘ (also a trackpad pinch) zooms at the cursor, a plain wheel pans. Needs a non-passive listener.
   useEffect(() => {
@@ -616,13 +643,14 @@ export function SessionWhiteboard({
       if (!from) return;
       const v = viewRef.current;
       // a diagram gets its animation panel beside it, so it is sized to the room left of that panel
-      const freeWidth = size.w - (panelOpen ? panelPx + 16 : 0) - (elements.some((e) => e.diagram) ? DOCK_W + 24 : 0);
+      const leftRoom = elements.some((e) => e.diagram) ? sidebarPx : 0;
+      const freeWidth = size.w - (panelOpen ? panelPx + 16 : 0) - leftRoom;
       const scale = Math.min(1.25, ((freeWidth / v.zoom) * 0.9) / Math.max(from.w, 1), (((size.h - 96) / v.zoom) * 0.9) / Math.max(from.h, 1));
       const w = from.w * scale;
       const h = from.h * scale;
       const groupId = newId();
       const diagramId = newId(); // the same visual put on the board twice is two diagrams, each played on its own
-      const placed = transformElements(elements, from, { x: (freeWidth / 2 - v.x) / v.zoom - w / 2, y: ((size.h + 48) / 2 - v.y) / v.zoom - h / 2, w, h }).map(
+      const placed = transformElements(elements, from, { x: (leftRoom + freeWidth / 2 - v.x) / v.zoom - w / 2, y: ((size.h + 48) / 2 - v.y) / v.zoom - h / 2, w, h }).map(
         (e): BoardElement => ({ ...e, id: newId(), groupId, ...(e.diagram ? { diagram: { ...e.diagram, id: diagramId } } : {}) }),
       );
       const before = elementsRef.current;
@@ -631,7 +659,7 @@ export function SessionWhiteboard({
       setTool("select");
       setSelected(placed.map((e) => e.id));
     },
-    [commit, panelOpen, panelPx, readOnly, setElements, setSelected, setTool, size.h, size.w],
+    [commit, panelOpen, panelPx, readOnly, setElements, setSelected, setTool, sidebarPx, size.h, size.w],
   );
 
   // ---- quizzes -----------------------------------------------------------------------------------------------------------
@@ -683,6 +711,122 @@ export function SessionWhiteboard({
       if (event.type === "quiz" && event.change === "closed") markQuizClosed(event.quizId);
     });
   }, [liveChannel, markQuizClosed, student]);
+
+  // ---- Soal Blok cards on the board --------------------------------------------------------------------------------------
+
+  const [addProblemRequest, setAddProblemRequest] = useState<{
+    id: number;
+    card: Pick<ProblemElement, "type" | "sessionProblemId" | "problemId" | "sessionId" | "title" | "modes">;
+  } | null>(null);
+  const [activeProblemCard, setActiveProblemCard] = useState<ProblemElement | null>(null);
+  const [closedProblemIds, setClosedProblemIds] = useState<Set<string>>(() => new Set());
+
+  /** Teacher: puts a sent Soal Blok on the whiteboard using its real session problem id. */
+  const handlePutProblemOnBoard = useCallback(
+    (payload: BoardProblemPayload) => {
+      setPanelOpen(false);
+      prefetchBoardProblem(sessionId, payload.sessionProblemId, payload.problemId);
+      setAddProblemRequest((current) => ({
+        id: (current?.id ?? 0) + 1,
+        card: {
+          type: "problem",
+          sessionProblemId: payload.sessionProblemId,
+          problemId: payload.problemId,
+          sessionId,
+          title: payload.title,
+          modes: payload.modes,
+        },
+      }));
+    },
+    [sessionId],
+  );
+
+  const handleSentProblem = useCallback(() => {
+    setPanelOpen(false);
+  }, []);
+
+  // Pre-warm problem data for any ProblemElement on the board so opening the dialog is instant (0ms wait)
+  useEffect(() => {
+    if (student) return;
+    for (const el of elements) {
+      if (el.type === "problem") {
+        prefetchBoardProblem(sessionId, el.sessionProblemId, el.problemId);
+      }
+    }
+  }, [elements, sessionId, student]);
+
+  // Sync closed status from the server for problem cards already on the board so stale saved scenes show Ditutup.
+  const hasOpenProblemCard = useMemo(() => elements.some((e) => e.type === "problem" && !e.closed), [elements]);
+  useEffect(() => {
+    if (isSessionEnded || student || !hasOpenProblemCard) return;
+    let alive = true;
+    void listSessionProblemsAction(sessionId).then((res) => {
+      if (!alive || !res.ok) return;
+      const closedIds = res.data.items.filter((p) => p.status === "closed").map((p) => p.id);
+      if (closedIds.length === 0) return;
+      setClosedProblemIds((prev) => {
+        if (closedIds.every((id) => prev.has(id))) return prev;
+        const next = new Set(prev);
+        for (const id of closedIds) next.add(id);
+        return next;
+      });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [hasOpenProblemCard, isSessionEnded, sessionId, student]);
+
+  const markProblemClosed = useCallback(
+    (sessionProblemId: string) => {
+      setClosedProblemIds((prev) => (prev.has(sessionProblemId) ? prev : new Set(prev).add(sessionProblemId)));
+      const before = elementsRef.current;
+      setElements(before.map((e) => (e.type === "problem" && e.sessionProblemId === sessionProblemId && !e.closed ? { ...e, closed: true, version: e.version + 1 } : e)));
+    },
+    [setElements],
+  );
+
+  useEffect(() => {
+    if (!liveChannel || student) return;
+    return liveChannel.subscribe((event) => {
+      if (event.type === "problem" && event.change === "closed") markProblemClosed(event.problemId);
+    });
+  }, [liveChannel, markProblemClosed, student]);
+
+  const seenExternalProblem = useRef(0);
+  useEffect(() => {
+    if (!externalProblem || externalProblem.id === seenExternalProblem.current) return;
+    seenExternalProblem.current = externalProblem.id;
+    setAddProblemRequest((current) => ({
+      id: (current?.id ?? 0) + 1,
+      card: externalProblem.card,
+    }));
+  }, [externalProblem]);
+
+  const handledProblem = useRef(0);
+  useEffect(() => {
+    if (!addProblemRequest || addProblemRequest.id === handledProblem.current || readOnly || size.w === 0) return;
+    handledProblem.current = addProblemRequest.id;
+    const v = viewRef.current;
+    const freeWidth = size.w - (panelOpen ? panelPx + 16 : 0);
+    const scale = Math.min(1.4, Math.max(0.5, ((size.h - 120) * 0.8) / v.zoom / PROBLEM_CARD.h));
+    const w = PROBLEM_CARD.w * scale;
+    const h = PROBLEM_CARD.h * scale;
+    const card: ProblemElement = {
+      ...DEFAULT_STYLE,
+      ...addProblemRequest.card,
+      id: newId(),
+      x: (freeWidth / 2 - v.x) / v.zoom - w / 2,
+      y: ((size.h + 48) / 2 - v.y) / v.zoom - h / 2,
+      width: w,
+      height: h,
+      version: 1,
+    };
+    const before = elementsRef.current;
+    setElements([...before, card]);
+    commit(before);
+    setTool("select");
+    setSelected([card.id]);
+  }, [addProblemRequest, commit, panelOpen, panelPx, readOnly, setElements, setSelected, setTool, size.h, size.w]);
 
   /** A quiz the teacher opened, as a card in the middle of the free part of the board, selected so it can be moved. */
   const handledQuiz = useRef(0);
@@ -826,6 +970,7 @@ export function SessionWhiteboard({
 
   function onPointerDown(event: ReactPointerEvent<SVGSVGElement>) {
     cancelAnimationFrame(viewAnimation.current);
+    downAt.current = [event.clientX, event.clientY];
     if (editingRef.current) commitText();
     setNodeDetail(null);
     const foldTarget = (event.target as Element).closest?.("[data-mm-toggle]")?.getAttribute("data-mm-toggle");
@@ -843,6 +988,8 @@ export function SessionWhiteboard({
     clickPart.current = partHit?.diagram ? { id: partHit.id, target: partHit.diagram.id, x: event.clientX, y: event.clientY } : null;
     const quizHit = (onOpenQuiz || !student) && !nodeRef && event.button === 0 && !spaceDown.current && (readOnly || toolRef.current === "select" || toolRef.current === "hand") ? (partHit ?? topElementAt(toScene(event.clientX, event.clientY))) : undefined;
     clickQuiz.current = quizHit?.type === "quiz" ? { id: quizHit.id, x: event.clientX, y: event.clientY } : null;
+    const problemHit = (onOpenProblem || !student) && !nodeRef && event.button === 0 && !spaceDown.current && (readOnly || toolRef.current === "select" || toolRef.current === "hand") ? (partHit ?? topElementAt(toScene(event.clientX, event.clientY))) : undefined;
+    clickProblem.current = problemHit?.type === "problem" ? { id: problemHit.id, x: event.clientX, y: event.clientY } : null;
     setPartDetail(null);
 
     if (pointers.current.size === 2) {
@@ -999,6 +1146,9 @@ export function SessionWhiteboard({
         break;
       }
       case "move": {
+        if (g.step === 0 && downAt.current && Math.hypot(event.clientX - downAt.current[0], event.clientY - downAt.current[1]) < 4) {
+          break;
+        }
         g.step += 1;
         const moved = new Map(g.originals.map((e) => [e.id, { ...moveElement(e, p[0] - g.from[0], p[1] - g.from[1]), version: e.version + g.step }]));
         setElements(g.before.map((e) => moved.get(e.id) ?? e));
@@ -1041,6 +1191,13 @@ export function SessionWhiteboard({
 
   function onPointerUp(event: ReactPointerEvent<SVGSVGElement>) {
     pointers.current.delete(event.pointerId);
+    // a diagram just picked by a click (not a drag) glides to the middle of the board beside its sidebar
+    const focusOn = pendingFocus.current;
+    if (focusOn && pointers.current.size === 0) {
+      pendingFocus.current = null;
+      const [dx, dy] = downAt.current ?? [event.clientX, event.clientY];
+      if (Math.hypot(event.clientX - dx, event.clientY - dy) < 5) requestAnimationFrame(() => focusDiagram(focusOn));
+    }
     const g = gesture.current;
     if (!g) return;
     if (g.kind === "pinch") {
@@ -1074,6 +1231,15 @@ export function SessionWhiteboard({
       if (card) {
         if (student) onOpenQuiz?.(card);
         else setResultsQuiz(card.quizId);
+      }
+    }
+    const problemClick = clickProblem.current;
+    clickProblem.current = null;
+    if (problemClick && (g.kind === "move" || g.kind === "pan") && Math.hypot(event.clientX - problemClick.x, event.clientY - problemClick.y) < 4) {
+      const card = elementsRef.current.find((e): e is ProblemElement => e.id === problemClick.id && e.type === "problem");
+      if (card) {
+        if (student) onOpenProblem?.(card);
+        else setActiveProblemCard(card);
       }
     }
     const part = clickPart.current;
@@ -1286,8 +1452,8 @@ export function SessionWhiteboard({
 
   // ---- render -----------------------------------------------------------------------------------------------------------
 
-  const selectedElements = elements.filter((e) => selected.includes(e.id));
-  const selectionBox = boundsOfAll(selectedElements);
+  const selectedElements = useMemo(() => elements.filter((e) => selected.includes(e.id)), [elements, selected]);
+  const selectionBox = useMemo(() => boundsOfAll(selectedElements), [selectedElements]);
   const handleSize = HANDLE_PX / view.zoom;
   const pad = 4 / view.zoom;
   const showStylePanel = !readOnly && (selected.length > 0 || !["select", "hand", "eraser", "text"].includes(tool));
@@ -1295,44 +1461,73 @@ export function SessionWhiteboard({
     ? { strokeColor: selectedElements[0].strokeColor, backgroundColor: selectedElements[0].backgroundColor, strokeWidth: selectedElements[0].strokeWidth }
     : style;
   // a click on a diagram the AI drew offers its playback; once playing it stays until closed, whatever is selected
-  const livePlayback = playback && elements.some((e) => e.diagram?.id === playback.target) ? playback : null; // its diagram may have been deleted
-  const livePart = partDetail && elements.some((e) => e.id === partDetail.element) ? partDetail : null;
-  const playTarget = livePlayback?.target ?? (readOnly ? null : diagramOfSelection(selectedElements)) ?? livePart?.target ?? null;
+  const livePlayback = useMemo(
+    () => (playback && elements.some((e) => e.diagram?.id === playback.target) ? playback : null),
+    [elements, playback],
+  ); // its diagram may have been deleted
+  const livePart = useMemo(
+    () => (partDetail && elements.some((e) => e.id === partDetail.element) ? partDetail : null),
+    [elements, partDetail],
+  );
+  const selectedDiagram = useMemo(
+    () => (readOnly ? null : diagramOfSelection(selectedElements)),
+    [readOnly, selectedElements],
+  );
+  const playTarget = livePlayback?.target ?? selectedDiagram ?? livePart?.target ?? null;
   // only a diagram with code (a flow's pseudocode, a simulation's program) is played; a timeline or comparison just shows
-  const playLines = playTarget ? diagramPseudocode(elements, playTarget) : [];
-  const playSteps = playTarget && playLines.length > 0 ? diagramSteps(elements, playTarget) : [];
+  const playLines = useMemo(() => (playTarget ? diagramPseudocode(elements, playTarget) : []), [elements, playTarget]);
+  const playSteps = useMemo(
+    () => (playTarget && playLines.length > 0 ? diagramSteps(elements, playTarget) : []),
+    [elements, playLines.length, playTarget],
+  );
   usePlaybackClock(livePlayback, playSteps, setPlayback);
   const showDiagramPanel = Boolean(playTarget) && playSteps.length > 0;
-  const partElement = livePart ? elements.find((e) => e.id === livePart.element) : undefined;
-  const partInfo = livePart ? diagramPartInfo(elements, livePart.target, livePart.element, livePart.target === playTarget ? playSteps : undefined) : null;
-  const partLines = livePart ? (livePart.target === playTarget ? playLines : diagramPseudocode(elements, livePart.target)) : [];
-  const hoverElement = hoverNode && playTarget ? elements.find((e) => e.diagram?.id === playTarget && e.diagram.node === hoverNode && !e.diagram.deco) : undefined;
+  const partElement = useMemo(
+    () => (livePart ? elements.find((e) => e.id === livePart.element) : undefined),
+    [elements, livePart],
+  );
+  const partInfo = useMemo(
+    () => (livePart ? diagramPartInfo(elements, livePart.target, livePart.element, livePart.target === playTarget ? playSteps : undefined) : null),
+    [elements, livePart, playSteps, playTarget],
+  );
+  const partLines = useMemo(
+    () => (livePart ? (livePart.target === playTarget ? playLines : diagramPseudocode(elements, livePart.target)) : []),
+    [elements, livePart, playLines, playTarget],
+  );
+  const hoverElement = useMemo(
+    () => (hoverNode && playTarget ? elements.find((e) => e.diagram?.id === playTarget && e.diagram.node === hoverNode && !e.diagram.deco) : undefined),
+    [elements, hoverNode, playTarget],
+  );
   const materialRight = panelOpen && !readOnly && !student ? panelPx + 16 : 0;
   // the newest quiz on the board still taking answers: the teacher follows it with a live counter
-  const openQuiz = live && !student && !readOnlyProp ? [...elements].reverse().find((e): e is QuizElement => e.type === "quiz" && !e.closed && e.sessionId === sessionId) : undefined;
-  // the panel sticks to the right of the diagram (left when there is no room), so the pseudocode reads beside the flow
-  // and moves with it; the diagram gets a frame that the panel continues. Without room on either side it docks in a corner.
-  const dock = (() => {
+  const openQuiz = useMemo(
+    () => (live && !student && !readOnlyProp ? [...elements].reverse().find((e): e is QuizElement => e.type === "quiz" && !e.closed && e.sessionId === sessionId) : undefined),
+    [elements, live, readOnlyProp, sessionId, student],
+  );
+  // the program the tracer runs: the diagram's own code, or JavaScript written from its flow (each line knowing its node)
+  const playProgram = useMemo(() => {
     if (!showDiagramPanel || !playTarget) return null;
-    const box = boundsOfAll(elements.filter((e) => e.diagram?.id === playTarget));
-    if (!box) return null;
-    const left = view.x + (box.x - FRAME_PAD) * view.zoom;
-    const right = view.x + (box.x + box.w + FRAME_PAD) * view.zoom;
-    const top = view.y + (box.y - FRAME_PAD) * view.zoom;
-    const side = right + DOCK_W <= size.w - materialRight - 8 ? "right" : left - DOCK_W >= 8 ? "left" : null;
-    if (!side) return null;
-    const height = Math.max((box.h + FRAME_PAD * 2) * view.zoom, DOCK_MIN_H);
-    // the panel stays on screen even when the top of the diagram is scrolled away
-    const panelTop = Math.max(64, top);
-    const panelHeight = Math.max(260, Math.min(height - (panelTop - top), size.h - panelTop - 12));
-    return {
-      side,
-      x: side === "right" ? right - 1 : left - DOCK_W + 1,
-      top: panelTop,
-      height: panelHeight,
-      frame: { x: box.x - FRAME_PAD, y: box.y - FRAME_PAD, w: box.w + FRAME_PAD * 2, h: height / view.zoom },
-    } as const;
-  })();
+    const own = diagramCode(elements, playTarget);
+    if (own) return { code: own, lineNodes: undefined };
+    const flow = diagramFlow(elements, playTarget);
+    return flow ? flowToTraceable(flow) : null;
+  }, [elements, playTarget, showDiagramPanel]);
+  const sidebarLeft = showDiagramPanel ? sidebarPx : 0;
+  // a clicked part of the diagram in the sidebar is explained there, so nothing covers the diagram itself
+  const partInSidebar = Boolean(livePart && showDiagramPanel && livePart.target === playTarget);
+  // nor do the colour tools: an AI diagram selected is being explained, not restyled
+  const diagramSelected = showDiagramPanel && playTarget !== null && selectedDiagram === playTarget;
+  // the sidebar opening on a diagram (or changing width) brings that diagram to the middle of the room beside it;
+  // when it was opened by pressing on the diagram, that waits for the release so a drag is never fought
+  const focusKey = showDiagramPanel && playTarget ? `${playTarget}|${sidebarPx}` : null;
+  useEffect(() => {
+    if (focusKey && focusKey !== focusedKey.current && playTarget) {
+      if (pointers.current.size > 0) pendingFocus.current = playTarget;
+      else focusDiagram(playTarget);
+    }
+    if (!focusKey) pendingFocus.current = null;
+    focusedKey.current = focusKey;
+  }, [focusKey, focusDiagram, playTarget]);
   const changePlayback = (next: Playback | null) => {
     if (next?.playing && !livePlayback?.playing) {
       setSelected([]); // a clean board while the class watches
@@ -1341,6 +1536,65 @@ export function SessionWhiteboard({
     }
     setPlayback(next);
   };
+
+  const handleUpdateDiagramInput = useCallback(
+    (varName: string, newValue: string) => {
+      if (readOnly || !playTarget) return;
+      const before = elementsRef.current;
+      const assignRegex = new RegExp(
+        `^((?:.*?\\b(?:let|var|const|int|string|float|double|bool|char)?\\s*)\\b${varName}\\s*=\\s*)(?:-?\\d+(?:\\.\\d+)?|"[^"]*"|'[^']*'|true|false)(\\s*;?.*)$`,
+        "i",
+      );
+
+      let modified = false;
+      const nextElements = before.map((el) => {
+        if (el.diagram?.id !== playTarget) return el;
+        let changed = false;
+        let newLabel = isBoxElement(el) ? el.label : undefined;
+        let newDiagram = el.diagram;
+
+        if (isBoxElement(el) && el.label && assignRegex.test(el.label)) {
+          newLabel = el.label.replace(assignRegex, (_m, p1, p2) => `${p1}${newValue}${p2}`);
+          changed = true;
+          modified = true;
+        }
+
+        if (el.diagram?.code) {
+          const codeRegex = new RegExp(`(\\b${varName}\\s*=\\s*)(?:-?\\d+(?:\\.\\d+)?|"[^"]*"|'[^']*'|true|false)`, "g");
+          if (codeRegex.test(el.diagram.code)) {
+            newDiagram = { ...el.diagram, code: el.diagram.code.replace(codeRegex, (_m, p1) => `${p1}${newValue}`) };
+            changed = true;
+            modified = true;
+          }
+        }
+
+        if (changed) {
+          return {
+            ...el,
+            ...(newLabel !== undefined ? { label: newLabel } : {}),
+            diagram: newDiagram,
+            version: el.version + 1,
+          };
+        }
+        return el;
+      });
+
+      if (modified) {
+        commit(before);
+        setElements(nextElements);
+        setPlayback(null);
+      }
+    },
+    [commit, playTarget, readOnly, setElements, setPlayback],
+  );
+
+  const renderedElements = useMemo(() => {
+    if (!isSessionEnded && closedProblemIds.size === 0) return elements;
+    return elements.map((el) =>
+      el.type === "problem" && !el.closed && (isSessionEnded || closedProblemIds.has(el.sessionProblemId)) ? { ...el, closed: true } : el,
+    );
+  }, [closedProblemIds, elements, isSessionEnded]);
+
   const cursor = panning ? "grabbing" : tool === "hand" || readOnly ? "grab" : tool === "select" ? "default" : tool === "text" ? "text" : "crosshair";
 
   return (
@@ -1414,18 +1668,29 @@ export function SessionWhiteboard({
             </button>
           )}
           {!readOnly && !student && (
-            <button
-              type="button"
-              title="Buka atau tutup panel materi, mindmap, visualisasi, dan kuis"
-              onClick={() => setPanelOpen((value) => !value)}
-              aria-pressed={panelOpen}
-              className={`inline-flex min-h-8 select-none items-center gap-1.5 rounded-md px-2.5 text-caption font-semibold transition-colors ${
-                panelOpen ? "bg-primary text-white" : "border border-border bg-surface text-ink hover:bg-bg"
-              }`}
-            >
-              <BookOpen size={15} strokeWidth={1.75} aria-hidden="true" />
-              Materi
-            </button>
+            <>
+              <button
+                type="button"
+                title="Kirim Soal Blok ke kelas dan tempel kartu di papan"
+                onClick={() => openPanelTab("soal")}
+                className="inline-flex min-h-8 select-none items-center gap-1.5 rounded-md border border-primary/40 bg-primary-tint px-2.5 text-caption font-semibold text-primary transition-colors hover:bg-primary hover:text-white"
+              >
+                <Puzzle size={15} strokeWidth={1.75} aria-hidden="true" />
+                Kirim Soal Blok
+              </button>
+              <button
+                type="button"
+                title="Buka atau tutup panel materi, mindmap, visualisasi, dan kuis"
+                onClick={() => setPanelOpen((value) => !value)}
+                aria-pressed={panelOpen}
+                className={`inline-flex min-h-8 select-none items-center gap-1.5 rounded-md px-2.5 text-caption font-semibold transition-colors ${
+                  panelOpen ? "bg-primary text-white" : "border border-border bg-surface text-ink hover:bg-bg"
+                }`}
+              >
+                <BookOpen size={15} strokeWidth={1.75} aria-hidden="true" />
+                Materi
+              </button>
+            </>
           )}
           <button
             type="button"
@@ -1486,17 +1751,7 @@ export function SessionWhiteboard({
           </defs>
           <rect width="100%" height="100%" fill={`url(#${gridId})`} />
           <g transform={`translate(${view.x} ${view.y}) scale(${view.zoom})`}>
-            {dock && (
-              <path
-                d={framePath(dock.frame, 14 / view.zoom, dock.side)}
-                fill="#ffffff"
-                stroke="#e5e7eb"
-                strokeWidth={1 / view.zoom}
-                pointerEvents="none"
-                style={{ filter: "drop-shadow(0 6px 18px rgb(15 23 42 / 0.10))" }}
-              />
-            )}
-            {elements.map((el) =>
+            {renderedElements.map((el) =>
               el.id !== editing?.id ? <ElementView key={el.id} el={el} /> : editing.box && isBoxElement(el) ? <ElementView key={el.id} el={{ ...el, label: undefined }} /> : null,
             )}
 
@@ -1579,21 +1834,21 @@ export function SessionWhiteboard({
         )}
 
         {!readOnly && (
-          <div className="pointer-events-none absolute inset-x-0 top-3 flex justify-center px-3" style={panelOpen && !student ? { paddingRight: panelPx + 24 } : undefined}>
+          <div className="pointer-events-none absolute inset-x-0 top-3 flex justify-center px-3" style={{ paddingRight: panelOpen && !student ? panelPx + 24 : undefined, paddingLeft: sidebarLeft ? sidebarLeft + 12 : undefined }}>
             <div className="pointer-events-auto max-w-full">
               <ToolBar tool={tool} onTool={setTool} />
             </div>
           </div>
         )}
 
-        {showStylePanel &&
+        {showStylePanel && !diagramSelected && !activeProblemCard && !resultsQuiz &&
           (() => {
-            const onlyMindmaps = selectedElements.length > 0 && selectedElements.every((e) => e.type === "mindmap");
+            const onlyCards = selectedElements.length > 0 && selectedElements.every((e) => e.type === "mindmap" || e.type === "problem" || e.type === "quiz" || e.type === "image");
             const panel = (
-              <StylePanel showColors={!onlyMindmaps} style={panelStyle} onStyle={changeStyle} hasSelection={selected.length > 0} onDelete={deleteSelected} onDuplicate={duplicateSelected} />
+              <StylePanel showColors={!onlyCards} style={panelStyle} onStyle={changeStyle} hasSelection={selected.length > 0} onDelete={deleteSelected} onDuplicate={duplicateSelected} />
             );
-            if (!onlyMindmaps || !selectionBox) return <div className="absolute left-3 top-20">{panel}</div>;
-            // a compact pill right above the mindmap; below it when there is no room under the toolbar
+            if (!onlyCards || !selectionBox) return <div className="absolute top-20" style={{ left: sidebarLeft + 12 }}>{panel}</div>;
+            // a compact pill right above the card; below it when there is no room under the toolbar
             const above = view.y + (selectionBox.y - pad) * view.zoom - 12;
             const left = view.x + (selectionBox.x + selectionBox.w / 2) * view.zoom;
             const top = above < 72 ? view.y + (selectionBox.y + selectionBox.h + pad) * view.zoom + 12 : above;
@@ -1605,45 +1860,57 @@ export function SessionWhiteboard({
           })()}
 
         {showDiagramPanel && playTarget && (
-          <div
-            className={
-              dock
-                ? "absolute z-10 flex flex-col"
-                : "pointer-events-none absolute bottom-3 top-[72px] z-10 flex w-[min(22rem,calc(100%-24px))] flex-col justify-end"
-            }
-            style={dock ? { left: dock.x, top: dock.top, width: DOCK_W, height: dock.height } : { right: 12 + materialRight }}
-          >
-            <div className={dock ? "flex h-full min-h-0 flex-col" : "pointer-events-auto flex min-h-0 flex-col"}>
-              <DiagramPanel
-                attached={dock?.side ?? null}
-                title={diagramTitle(elements, playTarget)}
-                target={playTarget}
-                steps={playSteps}
-                lines={playLines}
-                playback={livePlayback}
-                marked={livePart?.target === playTarget ? (partInfo?.node ?? null) : null}
-                onChange={changePlayback}
-                onHoverNode={setHoverNode}
-                onFocus={() => focusDiagram(playTarget)}
-                onClose={() => {
-                  setPlayback(null);
-                  setPartDetail(null);
-                  setHoverNode(null);
-                  setSelected([]);
-                }}
-              />
-            </div>
+          <div className="absolute inset-y-0 left-0 z-20 flex flex-col" style={{ width: sidebarPx }} onPointerDown={(event) => event.stopPropagation()}>
+            <DiagramPanel
+              key={playTarget}
+              title={diagramTitle(elements, playTarget)}
+              target={playTarget}
+              steps={playSteps}
+              lines={playLines}
+              code={playProgram?.code}
+              lineNodes={playProgram?.lineNodes}
+              playback={livePlayback}
+              marked={livePart?.target === playTarget ? (partInfo?.node ?? null) : null}
+              onChange={changePlayback}
+              onHoverNode={setHoverNode}
+              onFocus={() => focusDiagram(playTarget)}
+              onUpdateInput={readOnly ? undefined : handleUpdateDiagramInput}
+              part={
+                partInSidebar && partInfo
+                  ? {
+                      info: partInfo,
+                      onGo: (element) => setPartDetail({ target: playTarget, element }),
+                      onPlayFrom: (step) => {
+                        setPartDetail(null);
+                        setSelected([]);
+                        focusDiagram(playTarget);
+                        setPlayback({ target: playTarget, step, playing: true, speed: livePlayback?.speed });
+                      },
+                      onClose: () => setPartDetail(null),
+                    }
+                  : null
+              }
+              wide={diagramWide}
+              onToggleWide={() => setDiagramWide((w) => !w)}
+              onClose={() => {
+                setPlayback(null);
+                setPartDetail(null);
+                setHoverNode(null);
+                setSelected([]);
+              }}
+            />
           </div>
         )}
 
-        {livePart && partInfo && partElement && (
+        {livePart && partInfo && partElement && !partInSidebar && (
           <DiagramPartPopup
             info={partInfo}
             element={partElement}
             lines={partLines}
             view={view}
             area={size}
-            reserveRight={dock ? (dock.side === "right" ? size.w - dock.x : materialRight) : materialRight + (showDiagramPanel ? 376 : 0)}
+            reserveRight={materialRight}
+            reserveLeft={sidebarLeft}
             onGo={(element) => setPartDetail({ target: livePart.target, element })}
             onPlayFrom={partLines.length === 0 ? undefined : (step) => {
               setPartDetail(null);
@@ -1693,7 +1960,41 @@ export function SessionWhiteboard({
           />
         )}
 
-        {panelOpen && !readOnly && !student && <MaterialPanel material={material} width={panelPx} maxWidth={panelMax} onResize={setPanelWidth} askRequest={askRequest} onAskSent={() => setAskRequest(null)} onAddMindmap={addMindmap} onAddNote={addNote} onAddFlow={addFlow} onAddQuiz={sessionId && !readOnly ? addQuiz : undefined} addingQuiz={openingQuiz} onClose={() => setPanelOpen(false)} />}
+        {panelOpen && !readOnly && !student && (
+          <MaterialPanel
+            sessionId={sessionId}
+            material={material}
+            width={panelPx}
+            maxWidth={panelMax}
+            onResize={setPanelWidth}
+            askRequest={askRequest}
+            onAskSent={() => setAskRequest(null)}
+            tabRequest={tabRequest}
+            onAddMindmap={addMindmap}
+            onAddNote={addNote}
+            onAddFlow={addFlow}
+            onAddQuiz={sessionId && !readOnly ? addQuiz : undefined}
+            addingQuiz={openingQuiz}
+            onPutProblemOnBoard={sessionId && !readOnly ? handlePutProblemOnBoard : undefined}
+            onSentProblem={handleSentProblem}
+            onClose={() => setPanelOpen(false)}
+          />
+        )}
+
+        {activeProblemCard && !student && (
+          <BoardProblemDialog
+            sessionId={sessionId}
+            card={
+              activeProblemCard.closed || isSessionEnded || closedProblemIds.has(activeProblemCard.sessionProblemId)
+                ? { ...activeProblemCard, closed: true }
+                : activeProblemCard
+            }
+            channel={live?.channel ?? null}
+            sessionEnded={isSessionEnded}
+            onClosedProblem={markProblemClosed}
+            onClose={() => setActiveProblemCard(null)}
+          />
+        )}
 
         {openQuiz && !resultsQuiz && !showDiagramPanel && (
           <div className="absolute bottom-3 z-10" style={{ right: 12 + materialRight }}>
@@ -1727,7 +2028,7 @@ export function SessionWhiteboard({
 
         {live && <LiveCursors cursors={sync.cursors} view={view} />}
 
-        <div className="absolute bottom-3 left-3">
+        <div className="absolute bottom-3" style={{ left: sidebarLeft + 12 }}>
           <ViewBar
             zoom={view.zoom}
             canUndo={!readOnly && history.undo > 0}

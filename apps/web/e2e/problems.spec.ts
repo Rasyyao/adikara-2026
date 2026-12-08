@@ -83,7 +83,7 @@ test("a teacher writes a problem, sends it to the class, and two students solve 
   await test.step("…tries it as a student in a popup, then marks it ready", async () => {
     await page.getByRole("button", { name: "Coba sebagai siswa" }).click();
     const preview = page.getByRole("dialog", { name: title });
-    await expect(preview.getByText("Pratinjau siswa · jawaban tidak disimpan")).toBeVisible();
+    await expect(preview.getByText("Pratinjau siswa, jawaban tidak disimpan")).toBeVisible();
     await arrange(page, preview, ["Mulai: ketika mulai", "Ulangi: ulangi 5 kali", "Langkah: pasang 4 paku"], "Langkah: pasang 4 paku");
     await preview.getByRole("button", { name: "Periksa jawaban" }).click();
     await expect(preview.getByText(/Sempurna!/)).toBeVisible();

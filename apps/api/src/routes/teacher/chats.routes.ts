@@ -1,8 +1,9 @@
 import type { Request, RequestHandler } from "express";
+import { CHAT_MODELS } from "../../config/chat-models.js";
 import { ref } from "../../docs/schemas.js";
 import { requireAuth } from "../../http/middleware/authenticate.js";
 import { parseUuidParam } from "../../http/validators/shared/common.js";
-import { parseCreateChat, parseEditedContent, parseMessageQuery, parseMessageText, parseOptionalFile } from "../../http/validators/teacher/chat.js";
+import { parseChatModel, parseCreateChat, parseEditedContent, parseMessageQuery, parseMessageText, parseOptionalFile } from "../../http/validators/teacher/chat.js";
 import { subscribeChatEvents } from "../../lib/chat-events.js";
 import type { TeacherChatService } from "../../services/teacher/chat.service.js";
 import { errorDoc } from "../docs-helpers.js";
@@ -50,6 +51,26 @@ export function teacherChatRoutes(service: TeacherChatService, upload: RequestHa
           summary: "My chats",
           description: "Newest first. An admin sees every chat.",
           responses: { 200: { description: "The chats", schema: ref("ChatList") } },
+        },
+      },
+      {
+        method: "get",
+        path: "/chats/models",
+        access: "staff",
+        handler: (_req, res) => {
+          res.json({
+            models: CHAT_MODELS.map(({ id, label, description, default: isDefault }) => ({
+              id,
+              label,
+              description,
+              default: isDefault,
+            })),
+          });
+        },
+        doc: {
+          summary: "Chat models a teacher can choose",
+          description: "Models accepted in the optional `model` field of `POST /chats/{id}/messages`. Exactly one is marked `default: true`.",
+          responses: { 200: { description: "The available chat models", schema: ref("ChatModelList") } },
         },
       },
       {
@@ -154,18 +175,19 @@ export function teacherChatRoutes(service: TeacherChatService, upload: RequestHa
         handler: async (req, res) => {
           const text = parseMessageText(req.body);
           const file = parseOptionalFile(req.file);
-          res.status(202).json(await service.send(requireAuth(req), chatId(req), { text, file }));
+          const model = parseChatModel(req.body);
+          res.status(202).json(await service.send(requireAuth(req), chatId(req), { text, file, model }));
         },
         doc: {
           summary: "Send a message (and optionally a file)",
           description:
-            "Send `text` as JSON, or as multipart form data together with a `file`. A file is stored and read by the worker, " +
+            "Send `text` as JSON, or as multipart form data together with a `file`, plus an optional `model` id. A file is stored and read by the worker, " +
             "then used as knowledge of this chat only. Answers 202 at once: the reply arrives later, see `GET /chats/{id}/messages`. " +
             "If the file cannot be read, the material shows `FAILED` with the reason and the AI says so in its reply.",
           requestBody: {
             contentType: "multipart/form-data",
             schema: ref("SendMessageRequest"),
-            description: "Plain `application/json` with only `text` is accepted too.",
+            description: "Plain `application/json` with `text` (and optional `model`) is accepted too.",
           },
           responses: {
             202: { description: "Saved; the reply is being written", schema: ref("SendMessageResult") },

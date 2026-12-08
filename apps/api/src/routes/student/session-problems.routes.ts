@@ -1,7 +1,7 @@
 import type { Request } from "express";
 import { requireAuth } from "../../http/middleware/authenticate.js";
 import { parseUuidParam } from "../../http/validators/shared/common.js";
-import { parseBlockAnswer, parseCodeReport } from "../../http/validators/shared/session-problem.js";
+import { parseBlockWorkspace, parseCodeReport } from "../../http/validators/shared/session-problem.js";
 import type { SessionProblemService } from "../../services/shared/session-problem.service.js";
 import { errorDoc } from "../docs-helpers.js";
 import type { RouteDefinition } from "../types.js";
@@ -37,7 +37,7 @@ export function studentSessionProblemRoutes(service: SessionProblemService): Rou
       },
       doc: {
         summary: "Open a problem",
-        description: "The story and the challenge without its answers (no block solution, no reference code), and your attempt, started on first open.",
+        description: "The story and the challenge without its answers (no blockKey, no hidden test values, no reference code), and your attempt, started on first open.",
         responses: { 200: { description: "The problem and your attempt", schema: { type: "object" } }, 403: NOT_JOINED, 404: NOT_FOUND, 409: CLOSED },
       },
     },
@@ -47,13 +47,13 @@ export function studentSessionProblemRoutes(service: SessionProblemService): Rou
       access: "student",
       handler: async (req, res) => {
         const { session, problem } = ids(req);
-        res.json(await service.checkBlocks(requireAuth(req), session, problem, parseBlockAnswer(req.body).answer));
+        res.json(await service.checkBlocks(requireAuth(req), session, problem, parseBlockWorkspace(req.body).workspace));
       },
       doc: {
         summary: "Check your blocks",
-        description: "Grades your arrangement (`right`, `misplaced`, `extra` per block; `missing` answer blocks) and records the try. A right one solves the problem.",
-        requestBody: { schema: { type: "object", required: ["answer"] }, example: { answer: [{ block: "b1" }, { block: "b2", children: [{ block: "b3" }] }] } },
-        responses: { 200: { description: "The grade and your attempt", schema: { type: "object" } }, 404: NOT_FOUND, 409: CLOSED },
+        description: "Grades your Blockly workspace against all test cases, records the try, and returns `{ result: { solved, errors, examples, hidden }, attempt }`. Passing all tests solves the problem.",
+        requestBody: { schema: { type: "object", required: ["workspace"] }, example: { workspace: { blocks: { languageVersion: 0, blocks: [] } } } },
+        responses: { 200: { description: "The grade result and your attempt", schema: { type: "object" } }, 404: NOT_FOUND, 409: CLOSED },
       },
     },
     {

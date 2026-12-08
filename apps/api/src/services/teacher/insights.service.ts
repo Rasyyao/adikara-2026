@@ -12,6 +12,8 @@ const SESSION_WINDOW = 30;
 const HARDEST_LIMIT = 10;
 const STUDENT_LIMIT = 50;
 const MISSED_LIMIT = 5;
+const LOW_SAMPLE = 5;
+const PAGE_LABEL = /^(Halaman|Slide|Bagian)\b/i;
 
 const round = (n: number, digits = 3) => Math.round(n * 10 ** digits) / 10 ** digits;
 const rate = (part: number, whole: number) => (whole > 0 ? round(part / whole) : null);
@@ -21,6 +23,19 @@ const nameOf = (a: AttemptRecord) => a.studentName ?? a.studentUsername ?? "Sisw
 /** What a question tests: the part of the material it came from, else the material, else the quiz. */
 const topicOf = (q: QuizQuestion, session: InsightSession | undefined, quizTitle: string) =>
   q.source?.trim() || session?.materialTitle || quizTitle;
+const topicLabel = (topic: string, material: string | null) =>
+  PAGE_LABEL.test(topic) && material ? `${material} · ${topic}` : topic;
+
+/** Lower bound of the Wilson score interval for proportion k/n (0 when n === 0). */
+export function wilsonLower(k: number, n: number, z = 1.64): number {
+  if (n <= 0) return 0;
+  const p = k / n;
+  const z2 = z * z;
+  const denom = 1 + z2 / n;
+  const center = p + z2 / (2 * n);
+  const margin = z * Math.sqrt((p * (1 - p)) / n + z2 / (4 * n * n));
+  return Math.max(0, (center - margin) / denom);
+}
 
 export interface InsightsOverview {
   generated_at: string;
@@ -81,12 +96,26 @@ export interface InsightsOverview {
     answered: number;
     wrong: number;
     correct_rate: number;
+    wrong_rate: number;
+    low_sample: boolean;
+    material_title: string | null;
+    page: string | null;
     top_wrong: { key: string; text: string; count: number } | null;
     /** Names of the students who got it wrong. */
     missed_by: string[];
   }[];
   /** Parts of the material, weakest first. */
-  topics: { topic: string; material_title: string | null; questions: number; answered: number; wrong: number; correct_rate: number | null; struggling_students: number }[];
+  topics: {
+    topic: string;
+    label: string;
+    material_title: string | null;
+    questions: number;
+    answered: number;
+    wrong: number;
+    correct_rate: number | null;
+    struggling_students: number;
+    sample_questions: string[];
+  }[];
   /** Students, the ones needing help first. */
   students: {
     student_id: string;
@@ -109,9 +138,18 @@ export interface InsightsOverview {
 /** The AI's feedback for the teacher, as the worker writes it (see adikara-ai/report_gen.py). */
 export interface ReportFeedback {
   summary: string;
+  data_note: string;
   focus_topics: { topic: string; finding: string; suggestion: string }[];
   questions: { question: string; misconception: string; suggestion: string }[];
   students: { name: string; reason: string; action: string }[];
+  practice_questions: {
+    topic: string;
+    question: string;
+    options: string[];
+    answer: "A" | "B" | "C" | "D";
+    explanation: string;
+    misconception: string;
+  }[];
   next_steps: string[];
 }
 
@@ -151,15 +189,30 @@ const str = (v: unknown, max = 600) => (typeof v === "string" ? v.trim().slice(0
 const list = (v: unknown) => (Array.isArray(v) ? v : []);
 const obj = (v: unknown) => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
 
+const isPracticeAnswer = (v: string): v is "A" | "B" | "C" | "D" => v === "A" || v === "B" || v === "C" || v === "D";
+
 /** The worker's JSON, trimmed to the shape the page renders; anything else is dropped. */
-function toFeedback(raw: unknown): ReportFeedback | null {
+export function toFeedback(raw: unknown): ReportFeedback | null {
   if (!raw || typeof raw !== "object") return null;
   const r = obj(raw);
+  const practice_questions = list(r.practice_questions)
+    .map(obj)
+    .flatMap((q) => {
+      const question = str(q.question, 600);
+      const explanation = str(q.explanation, 800);
+      const options = list(q.options).map((o) => str(o, 300));
+      const answer = str(q.answer, 10).toUpperCase();
+      if (!question || !explanation || options.length !== 4 || !options.every(Boolean) || !isPracticeAnswer(answer)) return [];
+      return [{ topic: str(q.topic, 200), question, options, answer, explanation, misconception: str(q.misconception, 400) }];
+    })
+    .slice(0, 4);
   return {
     summary: str(r.summary, 2000),
+    data_note: str(r.data_note, 400),
     focus_topics: list(r.focus_topics).map(obj).map((t) => ({ topic: str(t.topic, 200), finding: str(t.finding), suggestion: str(t.suggestion) })).filter((t) => t.topic),
     questions: list(r.questions).map(obj).map((q) => ({ question: str(q.question), misconception: str(q.misconception), suggestion: str(q.suggestion) })).filter((q) => q.question),
     students: list(r.students).map(obj).map((s) => ({ name: str(s.name, 120), reason: str(s.reason), action: str(s.action) })).filter((s) => s.name),
+    practice_questions,
     next_steps: list(r.next_steps).map((x) => str(x)).filter(Boolean),
   };
 }
@@ -175,32 +228,48 @@ const reportView = (r: ClassReportRecord): ReportView => ({
 
 /** What the AI reads: the class's results, small enough for a prompt and without anything it does not need. */
 function reportInput(view: ClassInsights) {
+  const students_needing_help = view.students
+    .filter((s) => s.correct_rate !== null && s.correct_rate < 0.6)
+    .slice(0, 10)
+    .map((s) => ({ name: s.name, correct_rate: s.correct_rate, sessions_joined: s.sessions_joined, class_sessions: s.class_sessions, weakest_topic: s.weakest_topic }));
+  const low_attendance = view.attendance.students
+    .filter((s) => s.rate !== null && s.rate < 0.75)
+    .slice(0, 10)
+    .map((s) => ({ name: s.name, attended: s.attended, of: view.attendance.sessions.length }));
   return {
     class_name: view.class.name,
     student_count: view.class.student_count,
     sessions: view.totals.sessions,
+    submissions: view.totals.submissions,
+    students_submitted: view.students.filter((s) => s.quizzes_taken > 0).length,
     participation_rate: view.totals.participation_rate,
     correct_rate: view.totals.correct_rate,
     quizzes: view.quizzes.slice(0, 10).map((q) => ({ title: q.title, kind: q.kind, questions: q.question_count, joined: q.joined, submitted: q.submitted, average_percent: q.average_percent })),
     hardest_questions: view.hardest_questions.slice(0, 8).map((q) => ({
       quiz: q.quiz_title,
       topic: q.topic,
+      material: q.material_title,
+      page: q.page,
       question: q.question,
       correct_answer: q.answer_text ?? q.answer,
-      most_picked_wrong: q.top_wrong ? { answer: q.top_wrong.text || q.top_wrong.key, students: q.top_wrong.count } : null,
+      most_picked_wrong: q.top_wrong ? { key: q.top_wrong.key, answer: q.top_wrong.text || q.top_wrong.key, students: q.top_wrong.count } : null,
       answered: q.answered,
       wrong: q.wrong,
       correct_rate: q.correct_rate,
+      low_sample: q.low_sample,
     })),
-    topics: view.topics.slice(0, 8).map((t) => ({ topic: t.topic, correct_rate: t.correct_rate, wrong: t.wrong, answered: t.answered, struggling_students: t.struggling_students })),
-    students_needing_help: view.students
-      .filter((s) => s.correct_rate !== null && s.correct_rate < 0.6)
-      .slice(0, 10)
-      .map((s) => ({ name: s.name, correct_rate: s.correct_rate, sessions_joined: s.sessions_joined, class_sessions: s.class_sessions, weakest_topic: s.weakest_topic })),
-    low_attendance: view.attendance.students
-      .filter((s) => s.rate !== null && s.rate < 0.75)
-      .slice(0, 10)
-      .map((s) => ({ name: s.name, attended: s.attended, of: view.attendance.sessions.length })),
+    topics: view.topics.slice(0, 8).map((t) => ({
+      topic: t.label,
+      page_label: t.topic,
+      sample_questions: t.sample_questions,
+      correct_rate: t.correct_rate,
+      wrong: t.wrong,
+      answered: t.answered,
+      struggling_students: t.struggling_students,
+    })),
+    students_needing_help,
+    low_attendance,
+    allowed_names: [...new Set([...students_needing_help, ...low_attendance].map((s) => s.name))],
   };
 }
 
@@ -323,29 +392,36 @@ function summarize(activity: TeachingActivity, now: Date): InsightsOverview {
             answered: rows.length,
             wrong: wrongRows.length,
             correct_rate: rate(rows.length - wrongRows.length, rows.length)!,
+            wrong_rate: rate(wrongRows.length, rows.length)!,
+            low_sample: rows.length < LOW_SAMPLE,
+            material_title: session?.materialTitle ?? null,
+            page: PAGE_LABEL.test(topic) ? topic : null,
             top_wrong: topKey ? { key: topKey, text: textOf(question, topKey) ?? "", count: topCount! } : null,
             missed_by: wrongRows.map((a) => nameOf(a.attempt)),
           };
         })
         .filter((q) => q.wrong > 0)
-        .sort((a, b) => a.correct_rate - b.correct_rate || b.wrong - a.wrong)
+        .sort((a, b) => wilsonLower(b.wrong, b.answered) - wilsonLower(a.wrong, a.answered) || b.wrong - a.wrong || b.answered - a.answered)
         .slice(0, HARDEST_LIMIT);
 
       const topics = [...group(answers, (a) => a.topic).entries()]
         .map(([topic, rows]) => {
           const perStudent = group(rows, (a) => a.attempt.studentId);
+          const material_title = rows[0].session?.materialTitle ?? null;
           return {
             topic,
-            material_title: rows[0].session?.materialTitle ?? null,
+            label: topicLabel(topic, material_title),
+            material_title,
             questions: new Set(rows.map((a) => `${a.quiz.quiz.id}:${a.question.id}`)).size,
             answered: rows.length,
             wrong: rows.filter((a) => !a.correct).length,
             correct_rate: correctRate(rows),
             // a student who got half or more of this part wrong
             struggling_students: [...perStudent.values()].filter((own) => (correctRate(own) ?? 1) < 0.5).length,
+            sample_questions: [...new Set(rows.map((a) => str(a.question.question, 200)).filter(Boolean))].slice(0, 2),
           };
         })
-        .sort((a, b) => (a.correct_rate ?? 1) - (b.correct_rate ?? 1) || b.wrong - a.wrong);
+        .sort((a, b) => wilsonLower(b.wrong, b.answered) - wilsonLower(a.wrong, a.answered) || b.wrong - a.wrong);
 
       // students: everyone who joined a recent session (or took a quiz in one)
       const joinedSessions = new Map<string, Set<string>>();

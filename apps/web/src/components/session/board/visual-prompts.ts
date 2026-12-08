@@ -6,20 +6,21 @@ import { linesForStep, type PseudoLine } from "./pseudocode";
 
 /** The ```visual block the board and the chat draw, spelled out for the AI. */
 export const VISUAL_FORMAT = `Jawab dengan satu kalimat pengantar, lalu SATU blok kode berlabel visual berisi JSON valid (tanpa komentar) dengan salah satu bentuk ini:
+{"type":"concept","title":"...","intro":"...","analogy":"...","columns":[{"icon":"🥛","title":"...","subtitle":"Analogi: ...","points":["..."]}]}
+{"type":"comparison","title":"...","intro":"...","analogy":"...","columns":[{"icon":"🔢","title":"...","subtitle":"Analogi: ...","points":["..."]}]}
+{"type":"timeline","title":"...","intro":"...","analogy":"...","items":[{"label":"...","detail":"..."}]}
+{"type":"flow","title":"...","analogy":"...","code":"...","nodes":[{"id":"a","kind":"start|step|decision|end","label":"...","hint":"..."}],"edges":[{"from":"a","to":"b","label":"Ya"}]}
 {"type":"trace","title":"...","analogy":"...","thing":"...","icon":"...","code":["baris 1","baris 2"],"steps":[{"line":1,"say":"...","vars":{"nama":"nilai"},"output":"..."}]}
-{"type":"flow","title":"...","analogy":"...","nodes":[{"id":"a","kind":"start|step|decision|end","label":"...","hint":"..."}],"edges":[{"from":"a","to":"b","label":"Ya"}]}
-{"type":"timeline","title":"...","analogy":"...","items":[{"label":"...","detail":"..."}]}
-{"type":"comparison","title":"...","analogy":"...","columns":[{"title":"...","points":["..."]}]}
-Pilih bentuknya:
-- trace (simulasi kode) untuk konsep yang paling jelas bila kodenya dijalankan baris demi baris: variabel, mengisi dan menimpa nilai, operasi hitung, perulangan, list. "code" berisi program pendek (paling banyak 8 baris). "steps" berisi setiap baris yang dijalankan sesuai urutan (baris perulangan diulang), "line" nomor barisnya mulai dari 1, "vars" hanya variabel yang diberi atau diganti nilainya di baris itu, "output" hanya bila baris itu menampilkan sesuatu ke layar, "say" satu kalimat sederhana tentang apa yang terjadi memakai benda perumpamaannya, "thing" benda dalam perumpamaan yang mewakili variabel (satu atau dua kata), "icon" satu emoji benda itu
-- flow untuk alur keputusan dan langkah (if/else, algoritma)
-- timeline untuk urutan peristiwa, comparison untuk membandingkan
+Pilih bentuknya secara tepat:
+- concept (visualisasi konsep & analogi manusia) untuk menjelaskan konsep dasar/pengertian (misal: konsep variabel dengan analogi gelas berlabel dan air di dalamnya; konsep tipe data dengan analogi wadah-wadah berbeda di rumah; konsep fungsi dengan analogi mesin blender; maupun konsep di luar pemrograman). JANGAN gunakan "flow" untuk menjelaskan konsep!
+- comparison (kartu perbedaan) untuk membandingkan 2-4 hal atau menjelaskan perbedaan/macam-macam jenis (misal: perbedaan tipe data boolean dan int, macam-macam tipe data, perbedaan while dan for) dalam bentuk kartu-kartu perbedaan berdampingan lengkap dengan icon, analogi manusia ("subtitle"), ciri-ciri, dan contoh. JANGAN gunakan "flow" untuk membandingkan!
+- timeline untuk urutan peristiwa atau tahapan searah waktu
+- flow HANYA untuk alur langkah algoritma, percabangan keputusan (if/else, switch), dan perulangan (loop). DILARANG memakai "flow" untuk menjelaskan definisi konsep, variabel, tipe data, atau perbandingan. Bila memakai "flow", sertakan "code" berisi kode program nyata dan "nodes"/"edges" diagram alurnya.
+- trace (simulasi kode) HANYA bila diminta simulasi baris demi baris kode program.
 Aturan agar mudah dipahami siswa pemula:
-- "analogy" WAJIB: satu kalimat perumpamaan dari kehidupan sehari-hari siswa yang paling cocok dengan konsep ini sendiri; pikirkan sendiri, jangan memakai perumpamaan yang umum dipakai bila ada yang lebih pas
-- label singkat (paling banyak 6 kata) dengan bahasa sehari-hari; tulis kode hanya bila perlu, misalnya nilai >= 75
-- "hint" satu kalimat sederhana yang menjelaskan apa yang terjadi di langkah itu
-- flow punya tepat satu node start dan minimal satu node end; setiap decision berupa pertanyaan dengan dua edge berlabel "Ya" dan "Tidak"
-- paling banyak 10 node, 10 langkah simulasi, 6 item linimasa, atau 4 kolom perbandingan dengan 4 poin per kolom
+- "analogy" WAJIB: satu kalimat perumpamaan nyata dari kehidupan sehari-hari manusia (seperti gelas & air untuk variabel, toples hitung vs saklar lampu untuk int vs boolean)
+- Pada "concept" dan "comparison", setiap kartu ("columns") memiliki "icon" (1 emoji), "title", "subtitle" (padanan analogi manusianya), dan "points" (2-5 poin penjelasan/perbedaan singkat)
+- paling banyak 10 node flow, 10 langkah simulasi, 6 item linimasa, atau 5 kartu konsep/perbandingan
 Contoh pembuka blok: \`\`\`visual`;
 
 /** Asks for a code simulation of `concept`: its program run line by line, variables as boxes, with an analogy. */
@@ -28,7 +29,7 @@ export const tracePrompt = (concept: string) =>
 
 /** Asks for a visualization of `concept`, or of the last explanation when there is none. */
 export const visualPrompt = (concept: string) =>
-  `Tolong buatkan visualisasi (simulasi kode, diagram alur, linimasa, atau perbandingan, pilih yang paling cocok) dengan perumpamaan sehari-hari ${concept ? `dari konsep berikut: ${concept}` : "dari penjelasan terakhir."}\n\n${VISUAL_FORMAT}`;
+  `Tolong buatkan visualisasi (pilih yang paling tepat: kartu konsep dengan analogi manusia, kartu perbandingan/perbedaan, linimasa, atau diagram alur bila memang membahas alur algoritma) ${concept ? `dari konsep berikut: ${concept}` : "dari penjelasan terakhir."}\n\n${VISUAL_FORMAT}`;
 
 const PLAIN_ANSWER = "Jawab dengan teks biasa saja, tanpa diagram, tanpa JSON, dan tanpa blok kode.";
 

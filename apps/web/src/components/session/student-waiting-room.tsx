@@ -217,7 +217,7 @@ export function StudentWaitingRoom({ sessionId }: { sessionId: string }) {
                 🧩
               </span>
               <div className="min-w-0 flex-1">
-                <p className="text-caption font-semibold uppercase tracking-wide text-[#7445CC]">Soal dari guru</p>
+                <p className="text-caption font-semibold uppercase tracking-wide text-[#7445CC]">Soal Blok dari guru</p>
                 <p className="truncate text-body font-semibold text-ink">{p.title}</p>
               </div>
               {p.solved && (
@@ -236,7 +236,13 @@ export function StudentWaitingRoom({ sessionId }: { sessionId: string }) {
               </button>
             </div>
           ))}
-        <SessionWhiteboard sessionId={sessionId} initial={null} live={{ channel: liveBoard, role: "student" }} onOpenQuiz={(card) => setOpenQuiz(card.quizId)} />
+        <SessionWhiteboard
+          sessionId={sessionId}
+          initial={null}
+          live={{ channel: liveBoard, role: "student" }}
+          onOpenQuiz={(card) => setOpenQuiz(card.quizId)}
+          onOpenProblem={(card) => setActiveProblem(card.sessionProblemId)}
+        />
       </section>
       {activeProblem && started && (
         <StudentProblemPopup

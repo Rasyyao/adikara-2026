@@ -1,5 +1,5 @@
 import { AppError } from "../../http/errors.js";
-import { blankChallenge, gradeArrangement, modesOf, problemIssues, readArrangement, readChallenge, type Challenge, type GradeResult, type Issue } from "../../lib/block-puzzle.js";
+import { blankChallenge, gradeBlockWorkspace, modesOf, problemIssues, readChallenge, type BlockCheckResult, type Challenge, type Issue } from "../../lib/block-puzzle.js";
 import type { AuthContext } from "../../types/auth.types.js";
 import type { ProblemGeneration, ProblemRecord, ProblemSource, ProblemStatus, TeacherProblemRepository } from "../../types/teacher/problem.types.js";
 
@@ -44,9 +44,13 @@ export interface ProblemSummary extends ProblemMeta {
   story: string;
   status: ProblemStatus;
   issues: number;
-  /** Blocks in the answer key. */
+  /** Jumlah blok pada kunci jawaban lama (dipertahankan untuk kompatibilitas). */
   answer_blocks: number;
-  /** Ways the student can solve it. */
+  /** Jumlah kasus uji contoh yang ditampilkan ke siswa. */
+  examples: number;
+  /** Jumlah kasus uji tersembunyi untuk penilaian. */
+  hidden_tests: number;
+  /** Cara yang tersedia bagi siswa untuk menyelesaikan soal. */
   modes: { blocks: boolean; code: boolean };
   updated_at: string;
 }
@@ -67,8 +71,8 @@ export interface TeacherProblemService {
   setStatus(auth: AuthContext, id: string, status: ProblemStatus): Promise<{ problem: ProblemView }>;
   duplicate(auth: AuthContext, id: string): Promise<{ problem: ProblemView }>;
   remove(auth: AuthContext, id: string): Promise<void>;
-  /** Grades a block arrangement the way a student's answer will be, so the teacher can try the problem. */
-  check(auth: AuthContext, id: string, answer: unknown): Promise<GradeResult>;
+  /** Grades a Blockly workspace against all test cases so the teacher can preview the problem. */
+  check(auth: AuthContext, id: string, workspace: unknown): Promise<BlockCheckResult>;
 }
 
 const count = (nodes: Challenge["solution"]): number => nodes.reduce((sum, n) => sum + 1 + count(n.children ?? []), 0);
@@ -85,14 +89,16 @@ const toSource = (s: ProblemSource): MaterialSourceView => ({ id: s.chatId, titl
 
 function toView(record: ProblemRecord): ProblemView {
   const challenge = readChallenge(record.challenge);
+  const issues = problemIssues({ story: record.story, challenge });
   return {
     ...meta(record),
     id: record.id,
     title: record.title,
     story: record.story,
-    status: record.status,
+    // Soal yang ditandai siap dengan aturan lama (mis. tanpa kasus uji) ditampilkan sebagai draf, karena tidak bisa dikirim.
+    status: record.status === "ready" && issues.length > 0 ? "draft" : record.status,
     challenge,
-    issues: problemIssues({ story: record.story, challenge }),
+    issues,
     created_at: record.createdAt.toISOString(),
     updated_at: record.updatedAt.toISOString(),
   };
@@ -100,6 +106,9 @@ function toView(record: ProblemRecord): ProblemView {
 
 function toSummary(record: ProblemRecord): ProblemSummary {
   const view = toView(record);
+  const tests = view.challenge.code?.tests ?? [];
+  const examples = tests.filter((t) => t.example).length;
+  const hidden_tests = tests.length - examples;
   return {
     ...meta(record),
     id: view.id,
@@ -108,6 +117,8 @@ function toSummary(record: ProblemRecord): ProblemSummary {
     status: view.status,
     issues: view.issues.length,
     answer_blocks: count(view.challenge.solution),
+    examples,
+    hidden_tests,
     modes: modesOf(view.challenge),
     updated_at: view.updated_at,
   };
@@ -216,11 +227,12 @@ export function createTeacherProblemService(repository: TeacherProblemRepository
       await repository.remove(record.id);
     },
 
-    async check(auth, id, answer) {
+    async check(auth, id, workspace) {
       const challenge = readChallenge((await own(auth, id)).challenge);
-      const read = readArrangement(answer, challenge.blocks);
-      if ("error" in read) throw new AppError(400, "validation_error", "Request validation failed", { fields: { answer: read.error } });
-      return gradeArrangement(challenge, read.nodes);
+      if (!challenge.code || challenge.code.tests.length === 0) {
+        throw new AppError(409, "mode_unavailable", "This problem is not solved with blocks");
+      }
+      return gradeBlockWorkspace(workspace, challenge.code);
     },
   };
 }

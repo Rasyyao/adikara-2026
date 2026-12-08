@@ -1,11 +1,9 @@
-import { memo, type CSSProperties, type SVGProps } from "react";
+import { memo, type SVGProps } from "react";
 import { MindmapElementView } from "./mindmap-view";
+import { ProblemCard } from "./problem-card";
 import { QuizCard } from "./quiz-card";
 import { arrowHeadPath, boundsOf, FONT_FAMILY, freedrawPath, labelFontOf, labelWidthOf, lineHeightOf, wrapToWidth } from "./geometry";
 import type { BoardElement, BoxElement } from "./types";
-
-/** Delay between the parts of a diagram fanning in, one step after the other. */
-const ENTER_STEP_MS = 90;
 
 const CODE_FONT = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 /** A line of code in a code simulation, written in a code font so it reads as what a program says. */
@@ -19,7 +17,7 @@ function BoxLabel({ el }: { el: BoxElement }) {
   const lines = wrapToWidth(el.label, fontSize, labelWidthOf(el));
   const lineHeight = lineHeightOf(fontSize);
   const top = b.y + b.h / 2 - (lines.length * lineHeight) / 2;
-  const strong = el.diagram && !el.diagram.deco && el.diagram.kind !== "comparison";
+  const strong = el.diagram && !el.diagram.deco && ((el.diagram.kind !== "comparison" && el.diagram.kind !== "concept") || el.diagram.node === "head");
   return (
     <text
       fill={el.strokeColor}
@@ -50,21 +48,17 @@ export function BoxShape({ el, ...props }: { el: BoxElement } & SVGProps<SVGElem
 }
 
 /**
- * One element as SVG. Memoised: a drag only changes the elements being dragged. `still` draws it without the entrance
- * animation and the travelling dots (a copy drawn again over the playback's veil).
+ * One element as SVG. Memoised: a drag only changes the elements being dragged.
  */
-export const ElementView = memo(function ElementView({ el, still = false }: { el: BoardElement; still?: boolean }) {
-  const animated = Boolean(el.diagram) && !still;
-  const enterDelay = (e: BoardElement): CSSProperties | undefined => (animated ? { animationDelay: `${(e.diagram?.step ?? 0) * ENTER_STEP_MS}ms` } : undefined);
+export const ElementView = memo(function ElementView({ el }: { el: BoardElement; still?: boolean }) {
   const stroke = { stroke: el.strokeColor, strokeWidth: el.strokeWidth, strokeLinecap: "round", strokeLinejoin: "round", fill: "none" } as const;
   switch (el.type) {
     case "rectangle":
     case "ellipse":
     case "diamond": {
-      // a diagram's shapes sit on a soft shadow and pop in one after the other
       const lifted = el.diagram && !el.diagram.deco && el.backgroundColor !== "transparent";
       return (
-        <g className={animated ? "diagram-enter" : undefined} style={enterDelay(el)}>
+        <g>
           {lifted && <BoxShape el={el} transform="translate(3 4)" fill="rgb(15 23 42 / 0.12)" stroke="none" />}
           <BoxShape el={el} {...stroke} fill={el.backgroundColor} />
           <BoxLabel el={el} />
@@ -74,17 +68,10 @@ export const ElementView = memo(function ElementView({ el, still = false }: { el
     case "line":
     case "arrow": {
       const d = el.points.map((p, i) => `${i === 0 ? "M" : "L"} ${p[0]} ${p[1]}`).join(" ");
-      const flowArrow = animated && el.diagram?.kind === "flow" && el.diagram.from;
       return (
         <g transform={`translate(${el.x} ${el.y})`}>
-          <path d={d} {...stroke} pathLength={animated ? 1 : undefined} className={animated ? "diagram-draw" : undefined} style={enterDelay(el)} />
-          {el.type === "arrow" && <path d={arrowHeadPath(el)} {...stroke} className={animated ? "diagram-fade" : undefined} style={enterDelay(el)} />}
-          {flowArrow && (
-            // a dot that keeps travelling the arrow, so the direction of the flow reads at a glance
-            <circle r={Math.max(3, el.strokeWidth * 1.6)} fill={el.strokeColor} opacity={0.55} className="diagram-dot" pointerEvents="none">
-              <animateMotion dur="2.4s" repeatCount="indefinite" path={d} />
-            </circle>
-          )}
+          <path d={d} {...stroke} />
+          {el.type === "arrow" && <path d={arrowHeadPath(el)} {...stroke} />}
         </g>
       );
     }
@@ -94,6 +81,22 @@ export const ElementView = memo(function ElementView({ el, still = false }: { el
       return <MindmapElementView el={el} />;
     case "quiz":
       return <QuizCard el={el} />;
+    case "problem":
+      return <ProblemCard el={el} />;
+    case "image": {
+      const b = boundsOf(el);
+      return (
+        <g>
+          <clipPath id={`clip-${el.id}`}>
+            <rect x={b.x} y={b.y} width={b.w} height={b.h} rx={12} />
+          </clipPath>
+          <rect x={b.x} y={b.y} width={b.w} height={b.h} fill="#ffffff" stroke={el.strokeColor} strokeWidth={el.strokeWidth} rx={12} />
+          <image href={el.src} x={b.x} y={b.y} width={b.w} height={b.h} preserveAspectRatio="xMidYMid meet" clipPath={`url(#clip-${el.id})`}>
+            {el.alt && <title>{el.alt}</title>}
+          </image>
+        </g>
+      );
+    }
     case "text": {
       const lineHeight = lineHeightOf(el.fontSize);
       return (
@@ -104,8 +107,7 @@ export const ElementView = memo(function ElementView({ el, still = false }: { el
           fontSize={el.fontSize}
           fontWeight={el.diagram?.node === "title" ? 700 : undefined}
           fontFamily={el.diagram?.node === "program" ? CODE_FONT : FONT_FAMILY}
-          className={animated ? "diagram-enter" : undefined}
-          style={{ whiteSpace: "pre", userSelect: "none", ...enterDelay(el) }}
+          style={{ whiteSpace: "pre", userSelect: "none" }}
         >
           {el.text.split("\n").map((line, i) => (
             <tspan key={i} x={el.x} y={el.y + i * lineHeight} dominantBaseline="hanging">

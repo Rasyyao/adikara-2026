@@ -1,5 +1,6 @@
 import { AppError } from "../../http/errors.js";
-import { LIMITS, gradeArrangement, modesOf, problemIssues, readArrangement, readChallenge, type Challenge, type GradeResult } from "../../lib/block-puzzle.js";
+import type { ToolboxGroup } from "../../lib/block-program/index.js";
+import { LIMITS, gradeBlockWorkspace, modesOf, problemIssues, readChallenge, type BlockCheckResult, type Challenge, type Json } from "../../lib/block-puzzle.js";
 import type { AuthContext } from "../../types/auth.types.js";
 import type { SessionRecord } from "../../types/shared/session.types.js";
 import type { ProblemAttemptRecord, SessionProblemRecord, SessionProblemRepository, SolvedWith } from "../../types/shared/session-problem.types.js";
@@ -22,15 +23,17 @@ export interface SessionProblemView {
   closed_at: string | null;
 }
 
-/** The challenge without its answers: no block solution, no reference code. */
+/** The challenge without its answers: no blockKey, no hidden test values, no reference code. */
 export interface StudentChallenge {
   prompt: string;
   hint: string;
-  ordered: boolean;
-  blocks: Challenge["blocks"];
-  /** Blocks in the answer, so the student knows how many to use. */
-  answer_blocks: number;
-  code: { fn: string; params: string[]; starter: string; tests: NonNullable<Challenge["code"]>["tests"] } | null;
+  fn: string;
+  params: string[];
+  examples: { args: Json[]; expected: Json }[];
+  hidden_tests: number;
+  toolbox: ToolboxGroup[];
+  allow_code: boolean;
+  starter: string | null;
 }
 
 export interface StudentAttemptView {
@@ -62,6 +65,7 @@ export interface ProblemResults {
     online: boolean;
     solved_with: SolvedWith | null;
     block_checks: number;
+    last_check: { passed: number; total: number } | null;
     code_runs: number;
     code_passed: number | null;
     code_total: number | null;
@@ -83,7 +87,7 @@ export interface SessionProblemService {
   openFor(auth: AuthContext, sessionId: string): Promise<{ items: (SessionProblemView & { solved: boolean })[] }>;
   /** Opens a problem for the student, starting their attempt. */
   play(auth: AuthContext, sessionId: string, id: string): Promise<StudentProblem>;
-  checkBlocks(auth: AuthContext, sessionId: string, id: string, answer: unknown): Promise<{ grade: GradeResult; attempt: StudentAttemptView }>;
+  checkBlocks(auth: AuthContext, sessionId: string, id: string, workspace: unknown): Promise<{ result: BlockCheckResult; attempt: StudentAttemptView }>;
   /** Code runs in the student's browser; this records what it reported. */
   reportCode(auth: AuthContext, sessionId: string, id: string, input: { code: string; passed: number; total: number }): Promise<{ solved: boolean; attempt: StudentAttemptView }>;
 }
@@ -102,17 +106,28 @@ const toView = (p: SessionProblemRecord): SessionProblemView => ({
   closed_at: iso(p.closedAt),
 });
 
-const count = (nodes: Challenge["solution"]): number => nodes.reduce((sum, n) => sum + 1 + count(n.children ?? []), 0);
-
 function forStudent(challenge: Challenge): StudentChallenge {
+  const tests = challenge.code?.tests ?? [];
+  const allowCode = challenge.allowCode && challenge.code !== null;
   return {
     prompt: challenge.prompt,
     hint: challenge.hint,
-    ordered: challenge.ordered,
-    blocks: challenge.blocks,
-    answer_blocks: count(challenge.solution),
-    code: challenge.code && { fn: challenge.code.fn, params: challenge.code.params, starter: challenge.code.starter, tests: challenge.code.tests },
+    fn: challenge.code?.fn ?? "",
+    params: challenge.code?.params ?? [],
+    examples: tests.filter((t) => t.example).map(({ args, expected }) => ({ args, expected })),
+    hidden_tests: tests.filter((t) => !t.example).length,
+    toolbox: challenge.toolbox,
+    allow_code: allowCode,
+    starter: allowCode ? challenge.code!.starter : null,
   };
+}
+
+function computeLastCheck(blockAnswer: unknown, challenge: Challenge): { passed: number; total: number } | null {
+  if (typeof blockAnswer !== "object" || blockAnswer === null || Array.isArray(blockAnswer)) return null;
+  if (!challenge.code || challenge.code.tests.length === 0) return null;
+  const res = gradeBlockWorkspace(blockAnswer, challenge.code);
+  const passed = res.examples.filter((e) => e.pass).length + res.hidden.passed;
+  return { passed, total: challenge.code.tests.length };
 }
 
 const attemptView = (a: ProblemAttemptRecord): StudentAttemptView => ({
@@ -214,6 +229,7 @@ export function createSessionProblemService(core: SessionCore, repository: Sessi
     async results(auth, sessionId, id) {
       const { session, problem } = await teacherProblem(auth, sessionId, id);
       const [attempts, participants] = await Promise.all([repository.listAttempts(problem.id), sessions.listParticipants(session.id)]);
+      const challenge = readChallenge(problem.challenge);
       const present = participants.filter((p) => !p.kickedAt);
       const online = new Map(present.map((p) => [p.studentId, !p.leftAt]));
       const seen = new Set(attempts.map((a) => a.studentId));
@@ -225,6 +241,7 @@ export function createSessionProblemService(core: SessionCore, repository: Sessi
         online: online.get(a.studentId) ?? false,
         solved_with: a.solvedWith,
         block_checks: a.blockChecks,
+        last_check: computeLastCheck(a.blockAnswer, challenge),
         code_runs: a.codeRuns,
         code_passed: a.codePassed,
         code_total: a.codeTotal,
@@ -243,6 +260,7 @@ export function createSessionProblemService(core: SessionCore, repository: Sessi
           online: !p.leftAt,
           solved_with: null,
           block_checks: 0,
+          last_check: null,
           code_runs: 0,
           code_passed: null,
           code_total: null,
@@ -257,7 +275,7 @@ export function createSessionProblemService(core: SessionCore, repository: Sessi
       rows.sort((a, b) => order[a.status] - order[b.status] || (a.duration_ms ?? Infinity) - (b.duration_ms ?? Infinity) || a.name.localeCompare(b.name));
       const solved = attempts.filter((a) => a.solvedAt);
       return {
-        problem: { ...toView(problem), story: problem.story, challenge: readChallenge(problem.challenge) },
+        problem: { ...toView(problem), story: problem.story, challenge },
         summary: {
           joined: present.length,
           opened: attempts.length,
@@ -288,20 +306,20 @@ export function createSessionProblemService(core: SessionCore, repository: Sessi
       return { problem: { ...toView(problem), story: problem.story, challenge: forStudent(readChallenge(problem.challenge)) }, attempt: attemptView(attempt) };
     },
 
-    async checkBlocks(auth, sessionId, id, answer) {
+    async checkBlocks(auth, sessionId, id, workspace) {
       const { problem, challenge, attempt } = await working(auth, sessionId, id);
-      if (challenge.blocks.length === 0) throw new AppError(409, "mode_unavailable", "This problem is not solved with blocks");
-      const read = readArrangement(answer, challenge.blocks);
-      if ("error" in read) throw new AppError(400, "validation_error", "Request validation failed", { fields: { answer: read.error } });
-      const grade = gradeArrangement(challenge, read.nodes);
-      const firstSolve = grade.correct && !attempt.solvedAt;
+      if (!modesOf(challenge).blocks || !challenge.code) {
+        throw new AppError(409, "mode_unavailable", "This problem is not solved with blocks");
+      }
+      const result = gradeBlockWorkspace(workspace, challenge.code);
+      const firstSolve = result.solved && !attempt.solvedAt;
       const saved = await repository.updateAttempt(attempt.id, {
         blockChecks: attempt.blockChecks + 1,
-        blockAnswer: read.nodes,
+        blockAnswer: workspace,
         ...(firstSolve ? { solvedAt: core.options.now(), solvedWith: "blocks" as const } : {}),
       });
       progress(problem, saved);
-      return { grade, attempt: attemptView(saved) };
+      return { result, attempt: attemptView(saved) };
     },
 
     async reportCode(auth, sessionId, id, input) {

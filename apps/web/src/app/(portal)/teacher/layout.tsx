@@ -10,7 +10,7 @@ const NAV: NavItem[] = [
   { href: "/teacher/students", label: "Siswa", icon: "students" },
   { href: "/teacher/sessions", label: "Sesi", icon: "sessions" },
   { href: "/teacher/materials", label: "Materi", icon: "materials" },
-  { href: "/teacher/problems", label: "Soal blok", icon: "problems" },
+  { href: "/teacher/problems", label: "Soal Blok", icon: "problems" },
   { href: "/teacher/history", label: "Riwayat sesi", icon: "history" },
 ];
 

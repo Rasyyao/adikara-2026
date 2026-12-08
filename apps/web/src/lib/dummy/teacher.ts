@@ -26,7 +26,7 @@ export interface SessionRow {
 }
 
 export type MaterialStatus = "DIPUBLIKASIKAN" | "DISETUJUI" | "DRAF";
-export type FileKind = "PDF" | "PPTX" | "DOCX";
+export type FileKind = "PDF" | "PPTX" | "DOCX" | "MD";
 export type ExtractionState = "EXTRACTED" | "UPLOADED" | "FAILED";
 
 export interface MaterialSource {

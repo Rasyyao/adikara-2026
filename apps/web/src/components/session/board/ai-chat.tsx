@@ -1,15 +1,20 @@
 "use client";
 
-import { ClipboardList, GitBranch, Network, NotebookPen, Plus, Send, Sparkles, Square, Workflow } from "lucide-react";
+import { ChevronRight, ClipboardList, Code2, GitBranch, Network, NotebookPen, Plus, QrCode, Send, Sparkles, Square, Workflow, X } from "lucide-react";
 import { useEffect, useRef, useState, type Dispatch, type FormEvent, type KeyboardEvent, type SetStateAction } from "react";
 import { sendChatMessageAction, stopChatReplyAction } from "@/app/actions/chats";
+import { CodeTracerView } from "@/components/tracer/code-tracer-view";
+import { Modal } from "@/components/ui/modal";
 import { useToast } from "@/components/ui/toast";
-import type { MessageView } from "@/lib/api/types";
-import { assessmentKindLabel, extractAssessmentsFromContent } from "../../materials/assessment-editor";
+import type { ChatModelOption, MessageView } from "@/lib/api/types";
+import { assessmentKindLabel, extractAssessmentsFromContent, StatusBadge, type AssessmentPayload } from "../../materials/assessment-editor";
+import { useChatModel } from "../../materials/chat-model";
 import type { MindmapPayload } from "../../materials/mindmap-layout";
 import { extractMindmapFromContent } from "../../materials/mindmap-parse";
+import { ModelPicker } from "../../materials/model-picker";
 import { flowchartOf, hasIfElse } from "./code-flow";
 import { codeBlocksOf, isTextDiagram, plain } from "./markdown";
+import { assessmentElements, questionElements } from "./note";
 import type { BoardElement } from "./types";
 import { extractVisualFromContent, withoutVisualJson } from "./visual";
 import { answerIn, VisualAskProvider } from "./visual-ask";
@@ -54,6 +59,7 @@ export function useChatStream(chatId: string | null): ChatStream {
 }
 
 const QUICK_PROMPTS = [
+  { label: "Buat soal", text: "Tolong buatkan Pre-Test pilihan ganda dari materi ini." },
   { label: "Buat mindmap", text: "Tolong buatkan kerangka mindmap hierarkis (topik utama, sub-topik, dan poin kunci) dari materi ini." },
   { label: "Ringkas materi", text: "Tolong ringkas materi ini dalam poin-poin singkat yang mudah dijelaskan di kelas." },
   { label: "Simulasi kode", text: tracePrompt("") },
@@ -73,6 +79,8 @@ export function AiChat({
   onAddMindmap,
   onAddNote,
   onAddFlow,
+  onAddQuiz,
+  addingQuiz = false,
 }: {
   chatId: string;
   /** The conversation as it arrives, shared with the panel so a visual saved here is listed there at once. */
@@ -85,11 +93,15 @@ export function AiChat({
   onAddNote: (text: string) => void;
   /** Puts the if / else flowchart of a code answer on the board. */
   onAddFlow: (elements: BoardElement[]) => void;
+  /** Opens a generated test as a live quiz QR card on the board. */
+  onAddQuiz?: (test: AssessmentPayload, messageId: string | null) => void;
+  addingQuiz?: boolean;
 }) {
   const toast = useToast();
   const { messages, setMessages, thinking, setThinking } = stream;
-  const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  const { models: chatModels, model: chatModel, setModel: setChatModel } = useChatModel(chatId);
+  const [tracingCode, setTracingCode] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const saver = useSaveVisual(chatId, (saved) => setMessages((current) => current.map((m) => (m.id === saved.id ? { ...m, content: saved.content } : m))));
 
@@ -105,13 +117,13 @@ export function AiChat({
     const form = new FormData();
     form.set("chat_id", chatId);
     form.set("text", value);
+    form.set("model", chatModel);
     const result = await sendChatMessageAction(form);
     setSending(false);
     if (!result.ok) {
       toast.error(result.message);
       return null;
     }
-    setDraft("");
     setMessages((current) => (current.some((m) => m.id === result.message.id) ? current : [...current, result.message]));
     setThinking(result.replyPending);
     return result.message.id;
@@ -136,18 +148,6 @@ export function AiChat({
     else void sendRef.current(askRequest.text);
     onAskSent();
   }, [askRequest, thinking, toast, onAskSent]);
-
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    void send(draft);
-  }
-
-  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === "Enter" && !event.shiftKey) {
-      event.preventDefault();
-      void send(draft);
-    }
-  }
 
   return (
     <VisualAskProvider
@@ -194,9 +194,21 @@ export function AiChat({
                 {visual?.outroText && <p className="whitespace-pre-wrap rounded-lg rounded-bl-sm bg-bg px-3 py-2 text-small text-ink [overflow-wrap:anywhere]">{plain(visual.outroText)}</p>}
 
                 {code.map((c, index) => (
-                  <pre key={index} className="max-w-full overflow-x-auto rounded-md bg-ink px-3 py-2 font-mono text-caption leading-relaxed text-white">
-                    <code>{c.code}</code>
-                  </pre>
+                  <div key={index} className="flex flex-col gap-1.5 w-full">
+                    <pre className="max-w-full overflow-x-auto rounded-md bg-ink px-3 py-2 font-mono text-caption leading-relaxed text-white">
+                      <code>{c.code}</code>
+                    </pre>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setTracingCode(c.code)}
+                        className="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-primary/40 bg-primary-tint px-2.5 text-caption font-semibold text-primary transition-colors hover:bg-primary hover:text-white"
+                      >
+                        <Sparkles size={13} strokeWidth={2} />
+                        Uji & Tracing Alur Kode
+                      </button>
+                    </div>
+                  </div>
                 ))}
 
                 {textDiagram && (
@@ -243,9 +255,79 @@ export function AiChat({
                 )}
 
                 {tests && (
-                  <div className="flex items-center gap-2 rounded-md border border-border bg-surface p-3 text-small text-ink">
-                    <ClipboardList size={18} strokeWidth={1.75} className="shrink-0 text-primary" aria-hidden="true" />
-                    {tests.assessments.map((a) => `${assessmentKindLabel(a.kind)} (${a.questions.length} soal)`).join(" + ")}. Lihat di tab Materi bila sudah disetujui.
+                  <div className="flex flex-col gap-2.5">
+                    {tests.assessments.map((test) => (
+                      <div key={test.kind} className="flex flex-col gap-2.5 rounded-lg border border-border bg-surface p-3 text-small text-ink">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <ClipboardList size={18} strokeWidth={1.75} className="shrink-0 text-primary" aria-hidden="true" />
+                            <div className="min-w-0">
+                              <p className="truncate font-semibold text-ink">{test.title}</p>
+                              <p className="text-caption text-muted">
+                                {assessmentKindLabel(test.kind)} · {test.questions.length} soal
+                              </p>
+                            </div>
+                          </div>
+                          <StatusBadge status={test.status} />
+                        </div>
+
+                        <details className="group rounded-md border border-border bg-bg px-2.5 py-2">
+                          <summary className="flex cursor-pointer list-none items-center gap-1.5 text-caption font-semibold text-ink [&::-webkit-details-marker]:hidden">
+                            <ChevronRight size={14} strokeWidth={2} className="text-muted transition-transform group-open:rotate-90" aria-hidden="true" />
+                            Lihat daftar soal ({test.questions.length})
+                          </summary>
+                          <ol className="mt-2 flex flex-col gap-2.5 border-t border-border pt-2">
+                            {test.questions.map((q) => (
+                              <li key={q.id} className="flex flex-col gap-1.5 rounded-md bg-surface p-2 text-caption">
+                                <div className="flex items-start justify-between gap-2">
+                                  <p className="font-semibold text-ink">
+                                    {q.id}. {q.question}
+                                  </p>
+                                  <button
+                                    type="button"
+                                    onClick={() => onAddFlow(questionElements(q, assessmentKindLabel(test.kind)))}
+                                    className="inline-flex min-h-7 shrink-0 items-center gap-1 rounded-md border border-primary/40 bg-primary-tint px-2 text-[11px] font-semibold text-primary transition-colors hover:bg-primary hover:text-white"
+                                  >
+                                    <Plus size={12} strokeWidth={2.2} aria-hidden="true" />
+                                    Masukkan ke papan
+                                  </button>
+                                </div>
+                                <ul className="flex flex-col gap-0.5 pl-1">
+                                  {q.options.map((o) => (
+                                    <li key={o.key} className={o.key === q.answer ? "font-semibold text-success" : "text-muted"}>
+                                      {o.key}. {o.text}
+                                      {o.key === q.answer ? " ✓" : ""}
+                                    </li>
+                                  ))}
+                                </ul>
+                              </li>
+                            ))}
+                          </ol>
+                        </details>
+
+                        <div className="flex flex-col gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onAddFlow(assessmentElements(test))}
+                            className="inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-caption font-semibold text-white transition-colors hover:bg-primary-hover"
+                          >
+                            <Plus size={14} strokeWidth={2} aria-hidden="true" />
+                            Masukkan soal ke papan
+                          </button>
+                          {onAddQuiz && (
+                            <button
+                              type="button"
+                              disabled={addingQuiz}
+                              onClick={() => onAddQuiz(test, message.id)}
+                              className="inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-md border border-primary bg-primary-tint px-3 text-caption font-semibold text-primary transition-colors hover:bg-primary hover:text-white disabled:cursor-wait disabled:opacity-60"
+                            >
+                              <QrCode size={14} strokeWidth={2} aria-hidden="true" />
+                              {addingQuiz ? "Membuka kuis…" : "Masukkan ke papan sebagai kuis QR"}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 )}
 
@@ -282,57 +364,143 @@ export function AiChat({
           )}
         </div>
 
-        <div className="shrink-0 border-t border-border p-3">
-          <div className="mb-2 flex flex-wrap gap-1.5">
-            {QUICK_PROMPTS.map((prompt) => (
+        <ChatComposer
+          sending={sending}
+          thinking={thinking}
+          onSend={send}
+          onStop={() => void stop()}
+          models={chatModels}
+          model={chatModel}
+          onModelChange={setChatModel}
+        />
+
+        {tracingCode && (
+          <Modal
+            open={Boolean(tracingCode)}
+            onClose={() => setTracingCode(null)}
+            labelledBy="tracing-modal-title"
+            className="max-w-4xl p-4 sm:p-5"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-border">
+              <h3 id="tracing-modal-title" className="font-heading text-body font-bold text-ink flex items-center gap-2">
+                <Sparkles size={16} className="text-primary" />
+                Penelusuran & Eksekusi Alur Kode
+              </h3>
               <button
-                key={prompt.label}
                 type="button"
-                disabled={sending || thinking}
-                onClick={() => void send(prompt.text)}
-                className="rounded-full border border-border px-3 py-1 text-caption font-semibold text-ink transition-colors hover:border-primary hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
+                onClick={() => setTracingCode(null)}
+                aria-label="Tutup jendela tracing"
+                className="rounded-md p-1 text-muted hover:bg-bg hover:text-ink"
               >
-                {prompt.label}
+                <X size={18} />
               </button>
-            ))}
-            <button
-              type="button"
-              disabled={sending || thinking}
-              onClick={() => void send(visualPrompt(draft.trim()))}
-              title="Diagram alur, linimasa, atau perbandingan dari pesan yang sedang diketik, atau dari penjelasan terakhir"
-              className="inline-flex items-center gap-1.5 rounded-full border border-primary bg-primary-tint px-3 py-1 text-caption font-semibold text-primary transition-colors hover:bg-primary hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <Workflow size={14} strokeWidth={1.75} aria-hidden="true" />
-              Buat visualisasi
-            </button>
-          </div>
-          <form onSubmit={submit} className="flex items-end gap-2">
-            <textarea
-              aria-label="Pesan untuk AI"
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-              onKeyDown={onKeyDown}
-              rows={2}
-              placeholder="Tanya sesuatu tentang materi… (Enter untuk kirim)"
-              className="min-h-11 flex-1 resize-none rounded-md border border-border bg-surface px-3 py-2 text-small text-ink placeholder:text-muted focus:border-primary focus:outline-none"
-            />
-            {thinking ? (
-              <button type="button" onClick={() => void stop()} aria-label="Hentikan balasan" className="flex size-11 shrink-0 items-center justify-center rounded-md border border-border text-ink hover:bg-bg">
-                <Square size={16} strokeWidth={1.75} aria-hidden="true" />
-              </button>
-            ) : (
-              <button
-                type="submit"
-                disabled={sending || draft.trim().length === 0}
-                aria-label="Kirim"
-                className="flex size-11 shrink-0 items-center justify-center rounded-md bg-primary text-white transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Send size={18} strokeWidth={1.75} aria-hidden="true" />
-              </button>
-            )}
-          </form>
-        </div>
+            </div>
+            <div className="mt-3">
+              <CodeTracerView initialCode={tracingCode} title="Tracing Interaktif" />
+            </div>
+          </Modal>
+        )}
       </div>
     </VisualAskProvider>
+  );
+}
+
+/**
+ * The text box, quick prompts and model picker. The draft lives here, not in the chat, so typing re-renders only this
+ * box and not the whole history of replies (with their diagrams) on every keystroke.
+ */
+function ChatComposer({
+  sending,
+  thinking,
+  onSend,
+  onStop,
+  models,
+  model,
+  onModelChange,
+}: {
+  sending: boolean;
+  thinking: boolean;
+  /** Resolves to the message id, or null when it was not sent (the draft is kept then). */
+  onSend: (text: string) => Promise<string | null>;
+  onStop: () => void;
+  models: ChatModelOption[];
+  model: string;
+  onModelChange: (model: string) => void;
+}) {
+  const [draft, setDraft] = useState("");
+  const busy = sending || thinking;
+
+  async function sendDraft(text: string) {
+    if (await onSend(text)) setDraft("");
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    void sendDraft(draft);
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      void sendDraft(draft);
+    }
+  }
+
+  return (
+    <div className="shrink-0 border-t border-border p-3">
+      <div className="mb-2 flex flex-wrap gap-1.5">
+        {QUICK_PROMPTS.map((prompt) => (
+          <button
+            key={prompt.label}
+            type="button"
+            disabled={busy}
+            onClick={() => void onSend(prompt.text)}
+            className="rounded-full border border-border px-3 py-1 text-caption font-semibold text-ink transition-colors hover:border-primary hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {prompt.label}
+          </button>
+        ))}
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void sendDraft(visualPrompt(draft.trim()))}
+          title="Diagram alur, linimasa, atau perbandingan dari pesan yang sedang diketik, atau dari penjelasan terakhir"
+          className="inline-flex items-center gap-1.5 rounded-full border border-primary bg-primary-tint px-3 py-1 text-caption font-semibold text-primary transition-colors hover:bg-primary hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <Workflow size={14} strokeWidth={1.75} aria-hidden="true" />
+          Buat visualisasi
+        </button>
+      </div>
+      <form onSubmit={submit} className="flex flex-col gap-2">
+        <div className="flex items-end gap-2">
+          <textarea
+            aria-label="Pesan untuk AI"
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={onKeyDown}
+            rows={2}
+            placeholder="Tanya sesuatu tentang materi… (Enter untuk kirim)"
+            className="min-h-11 flex-1 resize-none rounded-md border border-border bg-surface px-3 py-2 text-small text-ink placeholder:text-muted focus:border-primary focus:outline-none"
+          />
+          {thinking ? (
+            <button type="button" onClick={onStop} aria-label="Hentikan balasan" className="flex size-11 shrink-0 items-center justify-center rounded-md border border-border text-ink hover:bg-bg">
+              <Square size={16} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={sending || draft.trim().length === 0}
+              aria-label="Kirim"
+              className="flex size-11 shrink-0 items-center justify-center rounded-md bg-primary text-white transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Send size={18} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <ModelPicker models={models} value={model} onChange={onModelChange} disabled={sending} />
+        </div>
+      </form>
+    </div>
   );
 }

@@ -1,3 +1,5 @@
+import type { ChatModelId } from "../../config/chat-models.js";
+
 export type ChatMessageRole = "USER" | "ASSISTANT";
 export type MaterialState = "UPLOADED" | "EXTRACTED" | "FAILED";
 
@@ -75,5 +77,6 @@ export interface TeacherChatRepository {
     chatId: string;
     content: string;
     material?: NewMaterial;
+    model?: ChatModelId | null;
   }): Promise<{ message: ChatMessageRow; material: ChatMaterialRow | null }>;
 }

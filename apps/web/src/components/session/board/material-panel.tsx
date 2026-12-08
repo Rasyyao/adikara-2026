@@ -1,13 +1,15 @@
 "use client";
 
-import { BookmarkCheck, BookOpen, Check, ChevronRight, ExternalLink, FileText, History, Maximize2, Minimize2, Network, Plus, QrCode, Sparkles, Workflow, X } from "lucide-react";
+import { BookmarkCheck, BookOpen, Check, ChevronRight, ClipboardList, ExternalLink, FileText, History, Maximize2, Minimize2, Network, Plus, Puzzle, QrCode, Sparkles, Workflow, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { ProblemPicker, type BoardProblemPayload } from "../problems/problem-picker";
 import { AiChat, useChatStream } from "./ai-chat";
+import { assessmentElements, questionElements } from "./note";
 import type { BoardElement } from "./types";
 import { extractVisualFromContent, VISUAL_LABELS, visualElements, type Visual } from "./visual";
 import { SaveVisualButton, useSaveVisual, VisualThumb, type VisualMessage } from "./visual-library";
-import { assessmentKindLabel, extractAssessmentsFromContent, StatusBadge, type AssessmentPayload } from "../../materials/assessment-editor";
+import { assessmentKindLabel, extractAssessmentsFromContent, StatusBadge, type AssessmentPayload, type AssessmentQuestion } from "../../materials/assessment-editor";
 import { extractMindmapFromContent } from "../../materials/mindmap-parse";
 import type { MindmapPayload } from "../../materials/mindmap-layout";
 
@@ -36,6 +38,7 @@ function visualSize(visual: Visual): string {
   if (visual.type === "flow") return `${visual.nodes.length} langkah`;
   if (visual.type === "timeline") return `${visual.items.length} peristiwa`;
   if (visual.type === "trace") return `${visual.steps.length} langkah kode`;
+  if (visual.type === "illustration") return `${visual.mapping.length} bagian`;
   return `${visual.columns.length} kolom`;
 }
 
@@ -111,15 +114,25 @@ function HistoryVisual({ item, saving, onPaste, onToggleSave }: { item: LibraryV
   );
 }
 
-function QuestionList({ test }: { test: AssessmentPayload }) {
+function QuestionList({ test, onAddQuestion }: { test: AssessmentPayload; onAddQuestion: (q: AssessmentQuestion) => void }) {
   return (
     <ol className="mt-2 flex flex-col gap-3">
       {test.questions.map((q) => (
-        <li key={q.id} className="text-small">
-          <p className="font-semibold text-ink">
-            {q.id}. {q.question}
-          </p>
-          <ul className="mt-1 flex flex-col gap-0.5">
+        <li key={q.id} className="rounded-md border border-border bg-surface p-2.5 text-small">
+          <div className="flex items-start justify-between gap-2">
+            <p className="font-semibold text-ink">
+              {q.id}. {q.question}
+            </p>
+            <button
+              type="button"
+              onClick={() => onAddQuestion(q)}
+              className="inline-flex min-h-7 shrink-0 items-center gap-1 rounded-md border border-primary/40 bg-primary-tint px-2 text-caption font-semibold text-primary transition-colors hover:bg-primary hover:text-white"
+            >
+              <Plus size={12} strokeWidth={2.2} aria-hidden="true" />
+              Tempel kartu kuis
+            </button>
+          </div>
+          <ul className="mt-1.5 flex flex-col gap-0.5">
             {q.options.map((o) => (
               <li key={o.key} className={o.key === q.answer ? "font-semibold text-success" : "text-muted"}>
                 {o.key}. {o.text}
@@ -133,21 +146,28 @@ function QuestionList({ test }: { test: AssessmentPayload }) {
   );
 }
 
+export type MaterialPanelTab = "material" | "soal" | "visual" | "ai";
+
 /** The class material, one click away on the whiteboard: add its mindmaps to the board, look up the tests and the files. */
 export function MaterialPanel({
+  sessionId,
   material,
   width,
   maxWidth,
   onResize,
   askRequest,
   onAskSent,
+  tabRequest,
   onAddMindmap,
   onAddNote,
   onAddFlow,
   onAddQuiz,
   addingQuiz = false,
+  onPutProblemOnBoard,
+  onSentProblem,
   onClose,
 }: {
+  sessionId?: string;
   material: BoardMaterialInfo | null;
   /** Current width in pixels, between PANEL_PX and `maxWidth`; the board owns it so new objects stay clear of the panel. */
   width: number;
@@ -157,15 +177,21 @@ export function MaterialPanel({
   askRequest: { id: number; text: string } | null;
   /** The request was sent (or could not be), so the board forgets it. */
   onAskSent: () => void;
+  /** Switches to a requested tab when `id` increments. */
+  tabRequest?: { id: number; tab: MaterialPanelTab } | null;
   onAddMindmap: (mindmap: MindmapPayload) => void;
   onAddNote: (text: string) => void;
   onAddFlow: (elements: BoardElement[]) => void;
   /** Opens a test as a quiz for the class, with a QR card on the board; absent where quizzes cannot be opened. */
   onAddQuiz?: (test: AssessmentPayload, messageId: string | null) => void;
   addingQuiz?: boolean;
+  /** Places an interactive Soal Blok card on the board after sending succeeds. */
+  onPutProblemOnBoard?: (problem: BoardProblemPayload) => void;
+  /** Called when a Soal Blok was sent to students without placing a card on the board. */
+  onSentProblem?: () => void;
   onClose: () => void;
 }) {
-  const [tab, setTab] = useState<"material" | "visual" | "ai">(askRequest ? "ai" : "material");
+  const [tab, setTab] = useState<MaterialPanelTab>(askRequest ? "ai" : tabRequest?.tab ?? "material");
   const clamp = (value: number) => Math.round(Math.min(maxWidth, Math.max(PANEL_PX, value)));
   const expanded = width > PANEL_PX + 8;
   /** Dragging the left edge: the panel grows to the left, so the pointer moving left makes it wider. */
@@ -188,6 +214,11 @@ export function MaterialPanel({
   if (askRequest && askRequest.id !== seenAsk) {
     setSeenAsk(askRequest.id);
     setTab("ai");
+  }
+  const [seenTabReq, setSeenTabReq] = useState(tabRequest?.id ?? 0);
+  if (tabRequest && tabRequest.id !== seenTabReq) {
+    setSeenTabReq(tabRequest.id);
+    setTab(tabRequest.tab);
   }
   // the replies loaded with the page, brought up to date by what was saved here and by the live conversation (its last
   // 100 replies), so a visual saved on the materials page or from the AI tab is listed at once
@@ -285,6 +316,7 @@ export function MaterialPanel({
         {(
           [
             { id: "material", label: "Materi", Icon: BookOpen },
+            { id: "soal", label: "Soal", Icon: ClipboardList },
             { id: "visual", label: "Visualisasi", Icon: Workflow },
             { id: "ai", label: "Tanya AI", Icon: Sparkles },
           ] as const
@@ -305,12 +337,106 @@ export function MaterialPanel({
         ))}
       </div>
 
-      {!material ? (
+      {tab === "soal" ? (
+        <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-4">
+          {sessionId && (
+            <section aria-label="Soal Blok" className="flex flex-col gap-2.5">
+              <h3 className="flex items-center gap-1.5 text-small font-semibold text-ink">
+                <Puzzle size={16} strokeWidth={2} className="text-primary" aria-hidden="true" />
+                Soal Blok
+              </h3>
+              <ProblemPicker
+                sessionId={sessionId}
+                materialId={material?.id ?? null}
+                layout="panel"
+                onPutOnBoard={(payload) => onPutProblemOnBoard?.(payload)}
+                onSent={() => onSentProblem?.()}
+              />
+            </section>
+          )}
+
+          {material && (
+            <section aria-label="Soal asesmen" className="flex flex-col gap-2.5">
+              <div>
+                <h3 className="flex items-center gap-1.5 text-small font-semibold text-ink">
+                  <ClipboardList size={16} strokeWidth={2} className="text-primary" aria-hidden="true" />
+                  Soal pilihan ganda (Pre-Test & Post-Test)
+                </h3>
+                <p className="mt-0.5 text-caption leading-relaxed text-muted">
+                  Klik <b className="text-ink">Tempel kartu kuis</b> untuk menaruh kartu soal di kanvas papan tulis, atau tempel sebagai kuis ber-QR.
+                </p>
+              </div>
+              {tests.length === 0 ? (
+                <div className="flex flex-col gap-2.5 rounded-md border border-dashed border-border bg-bg p-3 text-small text-muted">
+                  <p>Belum ada soal pilihan ganda untuk materi ini.</p>
+                  <button
+                    type="button"
+                    onClick={() => setTab("ai")}
+                    className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-caption font-semibold text-white transition-colors hover:bg-primary-hover"
+                  >
+                    <Sparkles size={14} strokeWidth={2} aria-hidden="true" />
+                    Buat soal dengan AI
+                  </button>
+                </div>
+              ) : (
+                <ul className="flex flex-col gap-2.5">
+                  {tests.map(({ test, messageId }) => (
+                    <li key={test.kind} className="flex flex-col gap-2.5 rounded-lg border border-border bg-bg p-3">
+                      <details className="group" open>
+                        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-small font-semibold text-ink [&::-webkit-details-marker]:hidden">
+                          <span className="flex items-center gap-1.5">
+                            <ChevronRight size={16} strokeWidth={1.75} className="text-muted transition-transform group-open:rotate-90" aria-hidden="true" />
+                            {assessmentKindLabel(test.kind)} · {test.questions.length} soal
+                          </span>
+                          <StatusBadge status={test.status} />
+                        </summary>
+                        <QuestionList test={test} onAddQuestion={(q) => onAddFlow(questionElements(q, assessmentKindLabel(test.kind)))} />
+                      </details>
+                      <button
+                        type="button"
+                        onClick={() => onAddFlow(assessmentElements(test))}
+                        className="inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-small font-semibold text-white transition-colors hover:bg-primary-hover"
+                      >
+                        <Plus size={16} strokeWidth={2} aria-hidden="true" />
+                        Tempel kartu kuis
+                      </button>
+                      {onAddQuiz && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={addingQuiz}
+                            onClick={() => onAddQuiz(test, messageId)}
+                            className="inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-md border border-primary bg-primary-tint px-3 text-small font-semibold text-primary transition-colors hover:bg-primary hover:text-white disabled:cursor-wait disabled:opacity-60"
+                          >
+                            <QrCode size={16} strokeWidth={2} aria-hidden="true" />
+                            {addingQuiz ? "Membuka kuis…" : "Tempel ke papan sebagai kuis QR"}
+                          </button>
+                          {test.status !== "approved" && <p className="text-caption text-warning">Soal ini masih draf. Periksa dulu di halaman materi bila perlu.</p>}
+                        </>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
+        </div>
+      ) : !material ? (
         <p className="m-4 rounded-md border border-dashed border-border p-4 text-small text-muted">
-          Sesi ini belum punya materi. Pasang materi di tab <b>Kontrol sesi</b>, bagian Materi kelas.
+          Sesi ini belum punya materi. Pasang materi di tab <b>Kontrol sesi</b>, bagian Materi kelas, atau buka tab <b>Soal</b> untuk mengirim Soal Blok ke kelas.
         </p>
       ) : tab === "ai" ? (
-        <AiChat chatId={material.id} stream={stream} askRequest={askRequest} onAskSent={onAskSent} onAddMindmap={onAddMindmap} onAddNote={onAddNote} onAddFlow={onAddFlow} />
+        <AiChat
+          chatId={material.id}
+          stream={stream}
+          askRequest={askRequest}
+          onAskSent={onAskSent}
+          onAddMindmap={onAddMindmap}
+          onAddNote={onAddNote}
+          onAddFlow={onAddFlow}
+          onAddQuiz={onAddQuiz}
+          addingQuiz={addingQuiz}
+        />
       ) : tab === "visual" ? (
         <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-4">
           <section aria-label="Visualisasi siap tempel" className="flex flex-col gap-2.5">
@@ -403,12 +529,14 @@ export function MaterialPanel({
             <div>
               <h3 className="flex items-center gap-1.5 text-small font-semibold text-ink">
                 <QrCode size={16} strokeWidth={2} className="text-primary" aria-hidden="true" />
-                Kuis untuk kelas
+                Soal & Kuis untuk kelas
               </h3>
-              <p className="mt-0.5 text-caption leading-relaxed text-muted">Tempel soal ke papan: muncul kartu ber-QR. Siswa scan atau klik kartunya, lalu nilainya tampil langsung untuk Anda.</p>
+              <p className="mt-0.5 text-caption leading-relaxed text-muted">
+                Klik <b className="text-ink">Tempel kartu kuis</b> untuk menaruh kartu soal di papan untuk dibahas bersama, atau tempel sebagai kuis ber-QR agar siswa bisa langsung menjawab.
+              </p>
             </div>
             {tests.length === 0 ? (
-              <p className="rounded-md border border-dashed border-border p-3 text-small text-muted">Belum ada Pre-Test atau Post-Test. Buat di halaman materi dengan tombol Buat soal.</p>
+              <p className="rounded-md border border-dashed border-border p-3 text-small text-muted">Belum ada Pre-Test atau Post-Test. Buat di halaman materi atau tab Tanya AI dengan tombol Buat soal.</p>
             ) : (
               <ul className="flex flex-col gap-2">
                 {tests.map(({ test, messageId }) => (
@@ -421,18 +549,26 @@ export function MaterialPanel({
                         </span>
                         <StatusBadge status={test.status} />
                       </summary>
-                      <QuestionList test={test} />
+                      <QuestionList test={test} onAddQuestion={(q) => onAddFlow(questionElements(q, assessmentKindLabel(test.kind)))} />
                     </details>
+                    <button
+                      type="button"
+                      onClick={() => onAddFlow(assessmentElements(test))}
+                      className="inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-small font-semibold text-white transition-colors hover:bg-primary-hover"
+                    >
+                      <Plus size={16} strokeWidth={2} aria-hidden="true" />
+                      Tempel kartu kuis
+                    </button>
                     {onAddQuiz && (
                       <>
                         <button
                           type="button"
                           disabled={addingQuiz}
                           onClick={() => onAddQuiz(test, messageId)}
-                          className="inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-small font-semibold text-white transition-colors hover:bg-primary-hover disabled:cursor-wait disabled:opacity-60"
+                          className="inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-md border border-primary bg-primary-tint px-3 text-small font-semibold text-primary transition-colors hover:bg-primary hover:text-white disabled:cursor-wait disabled:opacity-60"
                         >
                           <QrCode size={16} strokeWidth={2} aria-hidden="true" />
-                          {addingQuiz ? "Membuka kuis…" : "Tempel ke papan sebagai kuis"}
+                          {addingQuiz ? "Membuka kuis…" : "Tempel ke papan sebagai kuis QR"}
                         </button>
                         {test.status !== "approved" && <p className="text-caption text-warning">Soal ini masih draf. Periksa dulu di halaman materi bila perlu.</p>}
                       </>
@@ -442,6 +578,22 @@ export function MaterialPanel({
               </ul>
             )}
           </section>
+
+          {sessionId && (
+            <section aria-label="Soal Blok" className="flex flex-col gap-2.5">
+              <h3 className="flex items-center gap-1.5 text-small font-semibold text-ink">
+                <Puzzle size={16} strokeWidth={2} className="text-primary" aria-hidden="true" />
+                Soal Blok
+              </h3>
+              <ProblemPicker
+                sessionId={sessionId}
+                materialId={material.id}
+                layout="panel"
+                onPutOnBoard={(payload) => onPutProblemOnBoard?.(payload)}
+                onSent={() => onSentProblem?.()}
+              />
+            </section>
+          )}
 
           <section aria-label="Berkas sumber">
             <h3 className="mb-2 text-caption font-semibold uppercase tracking-wide text-muted">Berkas sumber</h3>

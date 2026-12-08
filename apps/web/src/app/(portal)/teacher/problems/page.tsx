@@ -8,7 +8,7 @@ import type { ProblemMaterial, ProblemSummary } from "@/lib/api/types";
 import { requireViewer } from "@/lib/auth/dal";
 import { isUuid } from "@/lib/validation/auth";
 
-export const metadata = { title: "Soal pemecahan masalah" };
+export const metadata = { title: "Soal Blok" };
 
 /** `?materi=<id>` keeps one material's problems; `?materi=none` those without a material. */
 function readFilter(raw: string | string[] | undefined): string | undefined {
@@ -32,8 +32,8 @@ async function Header({ filter }: { filter?: string }) {
   const materials = data?.materials ?? [];
   return (
     <PageHeader
-      title="Soal pemecahan masalah"
-      description="Soal pemecahan masalah per materi. Siswa menjawab dengan menyusun blok atau menulis JavaScript; kirim ke kelas sebagai popup saat sesi berlangsung."
+      title="Soal Blok"
+      description="Siswa menyusun blok atau menulis JavaScript. Buat soal → lengkapi kunci jawaban → tandai siap → kirim dari sesi langsung."
       action={
         <div className="flex flex-wrap gap-2">
           <NewProblemButton materials={materials} defaultMaterial={filter !== "none" ? filter : undefined} />
@@ -54,7 +54,7 @@ export default async function TeacherProblemsPage({ searchParams }: PageProps<"/
   const filter = readFilter((await searchParams).materi);
   return (
     <div className="flex flex-col gap-6">
-      <Suspense fallback={<PageHeader title="Soal pemecahan masalah" action={<span />} />}>
+      <Suspense fallback={<PageHeader title="Soal Blok" action={<span />} />}>
         <Header filter={filter} />
       </Suspense>
       <Suspense key={filter ?? "all"} fallback={<CenteredLoader label="Memuat soal…" />}>

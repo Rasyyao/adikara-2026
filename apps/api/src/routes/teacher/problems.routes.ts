@@ -9,22 +9,20 @@ const NOT_FOUND = errorDoc("problem_not_found", "No such problem, or it belongs 
 const MATERIAL_NOT_FOUND = errorDoc("material_not_found", "No such material (chat), or it belongs to another teacher.", "Material not found");
 const GENERATING = errorDoc("problem_generating", "The AI is still writing this problem; wait until `generation` is no longer `pending`.", "The AI is still writing this problem");
 const CHALLENGE_EXAMPLE = {
-  prompt: "Susun langkah robot sampai ke bendera.",
-  hint: "Robot harus belok sebelum maju lagi.",
-  ordered: true,
-  blocks: [
-    { id: "b1", kind: "event", text: "ketika mulai" },
-    { id: "b2", kind: "loop", text: "ulangi 3 kali" },
-    { id: "b3", kind: "action", text: "maju 1 langkah" },
-    { id: "b4", kind: "action", text: "lompat" },
-  ],
-  solution: [{ block: "b1" }, { block: "b2", children: [{ block: "b3" }] }],
+  prompt: "Buat fungsi untuk menghitung total langkah robot mengelilingi taman.",
+  hint: "Kalikan jumlah sisi dengan panjang tiap sisi.",
+  toolbox: ["variabel", "matematika", "logika", "jika", "ulangi"],
+  blockKey: null,
+  allowCode: true,
   code: {
     fn: "langkahKeBendera",
-    params: ["jarak"],
-    starter: "function langkahKeBendera(jarak) {\n  \n}\n",
-    reference: "function langkahKeBendera(jarak) {\n  return jarak;\n}\n",
-    tests: [{ args: [3], expected: 3 }],
+    params: ["sisi", "panjang"],
+    starter: "function langkahKeBendera(sisi, panjang) {\n  \n}\n",
+    reference: "function langkahKeBendera(sisi, panjang) {\n  return sisi * panjang;\n}\n",
+    tests: [
+      { args: [4, 3], expected: 12, example: true },
+      { args: [3, 5], expected: 15, example: false },
+    ],
   },
 };
 
@@ -33,9 +31,8 @@ export function teacherProblemRoutes(service: TeacherProblemService): RouteGroup
     role: "teacher",
     feature: "problems",
     description:
-      "Problem-solving drafts: a story and one challenge, solved with blocks and/or JavaScript. For blocks the teacher arranges the answer; " +
-      "blocks left out are distractors and students rebuild the answer from the shuffled blocks. For JavaScript the student writes a function " +
-      "that must pass the teacher's test cases.",
+      "Problem-solving drafts: a story and one challenge, solved by building a function with Blockly blocks (and optionally JavaScript). " +
+      "Answers are graded server-side against input → output test cases (some shown as examples, others hidden).",
     routes: [
       {
         method: "get",
@@ -47,7 +44,8 @@ export function teacherProblemRoutes(service: TeacherProblemService): RouteGroup
         doc: {
           summary: "My problem drafts",
           description:
-            "Newest change first; an admin gets every teacher's. `issues` counts what is unfinished; `answer_blocks` counts the answer key; `modes` says blocks and/or code; " +
+            "Newest change first; an admin gets every teacher's. `issues` counts what is unfinished; `answer_blocks` counts the legacy answer key; " +
+            "`examples` and `hidden_tests` count visible example tests and hidden tests; `modes` says blocks and/or code; " +
             "`material` is the material it belongs to; `generation` is `pending` while the AI writes it and `failed` when it could not.",
           query: [{ name: "material", description: "Only this material's problems (its chat id), or `none` for those without one.", schema: { type: "string" } }],
           responses: { 200: { description: "The problems", schema: { type: "object" } } },
@@ -110,7 +108,9 @@ export function teacherProblemRoutes(service: TeacherProblemService): RouteGroup
         },
         doc: {
           summary: "A problem with its answer key",
-          description: "The challenge with its blocks, `solution` and `code` (JavaScript task with `reference` and `tests`, or null). `issues` lists what is unfinished (`story_missing`, `prompt_missing`, `no_mode`, `solution_missing`, `container_empty`, `code_tests_missing`).",
+          description:
+            "The challenge with its `toolbox`, optional `blockKey`, `allowCode` and `code` (function signature, starter/reference and `tests` with `example`). " +
+            "`issues` lists what is unfinished (`story_missing`, `prompt_missing`, `function_missing`, `tests_missing`, `examples_missing`, `key_failing`).",
           responses: { 200: { description: "The problem", schema: { type: "object" } }, 404: NOT_FOUND },
         },
       },
@@ -124,7 +124,7 @@ export function teacherProblemRoutes(service: TeacherProblemService): RouteGroup
         doc: {
           summary: "Save a problem draft",
           description:
-            "Replaces title, story and the challenge. A block in `solution` is used at most once; only `loop` and `if` blocks hold `children`. `code` null turns JavaScript off. " +
+            "Replaces title, story and the challenge (`toolbox`, optional `blockKey`, `allowCode`, and `code` with `tests[].example`). " +
             "`material_id` moves it to another material (null: none; left out: unchanged). A ready problem saved with something unfinished goes back to draft.",
           requestBody: { schema: { type: "object", required: ["title", "challenge"] }, example: { title: "Robot ke bendera", story: "…", challenge: CHALLENGE_EXAMPLE } },
           responses: { 200: { description: "The saved problem", schema: { type: "object" } }, 404: NOT_FOUND, 409: GENERATING },
@@ -195,16 +195,20 @@ export function teacherProblemRoutes(service: TeacherProblemService): RouteGroup
         path: "/problems/:id/check",
         access: "staff",
         handler: async (req, res) => {
-          const { answer } = parseCheck(req.body);
-          res.json(await service.check(requireAuth(req), parseUuidParam(req.params.id, "id"), answer));
+          const { workspace } = parseCheck(req.body);
+          res.json(await service.check(requireAuth(req), parseUuidParam(req.params.id, "id"), workspace));
         },
         doc: {
           summary: "Try the blocks as a student",
           description:
-            "Grades a block arrangement. `blocks` says per placed block `right`, `misplaced` (the answer needs it elsewhere) or `extra` " +
-            "(a distractor); `missing` counts answer blocks not placed yet.",
-          requestBody: { schema: { type: "object", required: ["answer"] }, example: { answer: [{ block: "b1" }, { block: "b2", children: [{ block: "b3" }] }] } },
-          responses: { 200: { description: "The grade", schema: { type: "object" } }, 404: NOT_FOUND },
+            "Grades a Blockly `workspace` against all test cases without saving anything. Returns `{ solved, errors, examples, hidden }` " +
+            "with full per-case results for example tests and pass counts for hidden tests.",
+          requestBody: { schema: { type: "object", required: ["workspace"] }, example: { workspace: { blocks: { languageVersion: 0, blocks: [] } } } },
+          responses: {
+            200: { description: "The grade result", schema: { type: "object" } },
+            404: NOT_FOUND,
+            409: errorDoc("mode_unavailable", "The problem has no function or test cases yet.", "This problem is not solved with blocks"),
+          },
         },
       },
     ],

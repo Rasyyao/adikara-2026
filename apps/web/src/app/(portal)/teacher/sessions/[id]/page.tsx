@@ -1,14 +1,15 @@
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { BackLink } from "@/components/session/back-link";
-import { AttendanceReport } from "@/components/session/attendance-report";
+import { AttendanceReport, ProblemResultsReport } from "@/components/session/attendance-report";
 import { StatusChip } from "@/components/session/status-chip";
 import { SessionWhiteboard } from "@/components/session/session-whiteboard";
 import type { BoardMaterialInfo } from "@/components/session/board/material-panel";
 import { TeacherLiveSession } from "@/components/session/teacher-live-session";
 import { CenteredLoader } from "@/components/ui/loaders";
 import { ApiError } from "@/lib/api/errors";
-import { classesApi, teacherChatsApi, teacherSessionsApi } from "@/lib/api/endpoints";
+import { classesApi, teacherChatsApi, teacherSessionProblemsApi, teacherSessionsApi } from "@/lib/api/endpoints";
+import type { ProblemResults } from "@/lib/api/types";
 import { requireViewer } from "@/lib/auth/dal";
 import { isUuid } from "@/lib/validation/auth";
 
@@ -52,25 +53,30 @@ async function SessionContent({ params }: { params: Promise<{ id: string }> }) {
   const className = classes.items.find((c) => c.id === detail.session.class_id)?.name ?? "Kelas";
 
   if (detail.session.status === "ENDED") {
-    const [attendance, saved] = await Promise.all([
+    const [attendance, saved, sessionProblems] = await Promise.all([
       teacherSessionsApi.attendance(token, id),
       teacherSessionsApi.board(token, id).catch(() => ({ board: null, updated_at: null })),
+      teacherSessionProblemsApi.list(token, id).catch(() => ({ items: [] })),
     ]);
+    const problemResults = (
+      await Promise.all(sessionProblems.items.map((item) => teacherSessionProblemsApi.results(token, id, item.id).catch(() => null)))
+    ).filter((r): r is ProblemResults => r !== null);
     return (
       <div className="flex flex-col gap-6">
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <BackLink />
             <h1 className="mt-2 text-h1 font-semibold">{className}</h1>
-            <p className="mt-1 text-body text-muted">Laporan kehadiran sesi ini.</p>
+            <p className="mt-1 text-body text-muted">Laporan kehadiran dan hasil Soal Blok sesi ini.</p>
           </div>
           <StatusChip status="ENDED" />
         </header>
         <AttendanceReport attendance={attendance} />
+        <ProblemResultsReport results={problemResults} />
         {saved.board && saved.board.elements.length > 0 && (
           <section className="flex flex-col gap-3">
             <h2 className="text-h3 font-semibold">Papan tulis sesi</h2>
-            <SessionWhiteboard sessionId={id} initial={saved.board} readOnly />
+            <SessionWhiteboard sessionId={id} initial={saved.board} readOnly sessionEnded />
           </section>
         )}
       </div>

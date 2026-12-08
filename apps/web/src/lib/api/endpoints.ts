@@ -4,6 +4,7 @@ import type {
   Attendance,
   ChatDetail,
   ChatMessagesResponse,
+  ChatModelOption,
   ChatView,
   ClassView,
   ClassDetail,
@@ -16,13 +17,12 @@ import type {
   LoginResult,
   MessageView,
   NewQuiz,
+  BlockCheck,
   Problem,
   ProblemMaterial,
   ProblemSummary,
   ProblemAttemptView,
   ProblemResults,
-  PuzzleGrade,
-  PuzzleNode,
   Challenge,
   SessionProblemView,
   StudentProblem,
@@ -90,7 +90,8 @@ export const problemsApi = {
   setStatus: (token: string, id: string, status: Problem["status"]) => apiFetch<{ problem: Problem }>(`/problems/${id}/status`, { method: "POST", token, body: { status } }),
   duplicate: (token: string, id: string) => apiFetch<{ problem: Problem }>(`/problems/${id}/duplicate`, { method: "POST", token, body: {} }),
   remove: (token: string, id: string) => apiFetch<void>(`/problems/${id}`, { method: "DELETE", token }),
-  check: (token: string, id: string, answer: PuzzleNode[]) => apiFetch<PuzzleGrade>(`/problems/${id}/check`, { method: "POST", token, body: { answer } }),
+  check: (token: string, id: string, workspace: unknown) =>
+    apiFetch<BlockCheck>(`/problems/${id}/check`, { method: "POST", token, body: { workspace } }),
 };
 
 export const teacherSessionsApi = {
@@ -150,13 +151,14 @@ export const teacherSessionProblemsApi = {
 export const studentSessionProblemsApi = {
   open: (token: string, sessionId: string) => apiFetch<{ items: (SessionProblemView & { solved: boolean })[] }>(`/sessions/${sessionId}/open-problems`, { token }),
   play: (token: string, sessionId: string, id: string) => apiFetch<StudentProblem>(`/sessions/${sessionId}/problems/${id}`, { token }),
-  check: (token: string, sessionId: string, id: string, answer: PuzzleNode[]) =>
-    apiFetch<{ grade: PuzzleGrade; attempt: ProblemAttemptView }>(`/sessions/${sessionId}/problems/${id}/check`, { method: "POST", token, body: { answer } }),
+  check: (token: string, sessionId: string, id: string, workspace: unknown) =>
+    apiFetch<{ result: BlockCheck; attempt: ProblemAttemptView }>(`/sessions/${sessionId}/problems/${id}/check`, { method: "POST", token, body: { workspace } }),
   code: (token: string, sessionId: string, id: string, body: { code: string; passed: number; total: number }) =>
     apiFetch<{ solved: boolean; attempt: ProblemAttemptView }>(`/sessions/${sessionId}/problems/${id}/code`, { method: "POST", token, body }),
 };
 
 export const teacherChatsApi = {
+  models: (token: string) => apiFetch<{ models: ChatModelOption[] }>("/chats/models", { token }),
   list: (token: string) => apiFetch<{ items: ChatView[] }>("/chats", { token }),
   create: (token: string, title?: string) =>
     apiFetch<{ chat: ChatView }>("/chats", { method: "POST", token, body: title ? { title } : {} }),
@@ -172,6 +174,6 @@ export const teacherChatsApi = {
     const qs = params.toString();
     return apiFetch<ChatMessagesResponse>(`/chats/${id}/messages${qs ? `?${qs}` : ""}`, { token });
   },
-  send: (token: string, id: string, payload: FormData | { text: string }) =>
+  send: (token: string, id: string, payload: FormData | { text: string; model?: string }) =>
     apiFetch<SendMessageResult>(`/chats/${id}/messages`, { method: "POST", token, body: payload }),
 };
